@@ -38,7 +38,8 @@ impl Host {
                 app: UnsafeCell::new(app),
                 active: Cell::new(true),
                 deferred: Cell::new(0),
-                pending_interfaces: RefCell::new(Vec::new()),
+                pending_topology: RefCell::new(None),
+                topology_timer_armed: Cell::new(false),
                 host: Cell::new(null_mut()),
             });
             let window = CreateWindowExW(
@@ -114,6 +115,56 @@ impl Drop for Host {
             UnregisterClassW(wide("PowerDock.Host").as_ptr(), GetModuleHandleW(null()));
         }
     }
+}
+
+#[test]
+#[ignore = "Explicit desktop test using a native window"]
+fn native_device_change_survives_a_full_worker_queue() {
+    let host = Host::new();
+    let (tx, rx) = mpsc::sync_channel(1);
+    tx.send(Command::Configure).unwrap();
+    unsafe {
+        let app = &mut *host.context.app.get();
+        app.demo = false;
+        app.tx = Some(tx);
+        assert_eq!(
+            SendMessageW(
+                host.window,
+                WM_DEVICECHANGE,
+                DBT_DEVNODES_CHANGED as usize,
+                0
+            ),
+            1
+        );
+        SendMessageW(host.window, WM_TIMER, TIMER_TOPOLOGY, 0);
+        assert!(matches!(rx.try_recv(), Ok(Command::Configure)));
+        SendMessageW(host.window, WM_TIMER, TIMER_TOPOLOGY, 0);
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::TopologyChanged { interfaces }) if interfaces.is_empty()
+    ));
+}
+
+#[test]
+#[ignore = "Explicit desktop test using a native window"]
+fn native_periodic_timer_drains_topology_without_a_device_timer() {
+    let host = Host::new();
+    let (tx, rx) = mpsc::sync_channel(1);
+    unsafe {
+        let app = &mut *host.context.app.get();
+        app.demo = false;
+        app.tx = Some(tx);
+        // A pending notification whose topology timer failed to start.
+        host.context
+            .pending_topology
+            .replace(Some(vec!["synthetic-hid".into()]));
+        SendMessageW(host.window, WM_TIMER, TIMER_STALE, 0);
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::TopologyChanged { interfaces }) if interfaces == ["synthetic-hid"]
+    ));
 }
 
 #[test]

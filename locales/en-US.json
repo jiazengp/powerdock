@@ -286,5 +286,18 @@
   "Status131": "YJX reported an unknown battery level",
   "Status132": "Experimental protocol is unavailable through the legacy probe",
   "BudgetDeferredCount": "%{count} candidates deferred by the read budget",
-  "StatusSteelseriesSource": "SteelSeries battery · experimental"
+  "StatusSteelseriesSource": "SteelSeries battery · experimental",
+  "StatusKeyboardUsbSource": "Keyboard · direct USB",
+  "StatusHidFeatureAccessDenied": "Access to the HID feature collection was denied.",
+  "StatusHidFeatureBusy": "The HID feature collection is busy.",
+  "StatusHidFeatureDisconnected": "The HID feature collection disconnected.",
+  "StatusHidFeatureUnavailable": "The Windows HID feature interface could not be read.",
+  "StatusHidFeatureIdMismatch": "Unexpected HID feature report ID.",
+  "StatusHidFeatureDataUnavailable": "HID feature data is unavailable.",
+  "StatusHidFeatureInvalidLength": "Invalid HID feature report length.",
+  "StatusHidFeatureUnreadableBuffer": "The HID feature buffer could not be read.",
+  "StatusHidFeatureTruncated": "The HID feature report is truncated.",
+  "StatusHidSessionChanged": "The HID device session changed.",
+  "StatusHidQueryTimeout": "The HID battery request timed out.",
+  "StatusBatteryRequestSendFailed": "The battery request could not be sent."
 }

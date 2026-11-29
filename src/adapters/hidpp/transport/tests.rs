@@ -25,6 +25,8 @@ fn metadata(usage: u16, bytes: u16) -> device::Device {
         usage,
         input_bytes: bytes,
         output_bytes: bytes,
+        feature_bytes: 0,
+        node: 0,
     }
 }
 #[test]

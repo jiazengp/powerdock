@@ -13,9 +13,9 @@ The native window lifecycle and message-loop starting point is Microsoft windows
 
 The current upstream sample uses a newer binding layout; this project adapts its window/message-loop structure to stable windows-sys 0.61.2. It does not include a GUI framework or WebView runtime.
 
-Other investigated starting points: tauri-apps/tray-icon (Apache-2.0), mature tray lifecycle but an additional event-loop abstraction was unnecessary here; aliezzzz/mchose-battery (MIT), not verified for A7 V3 Pro; Tensyd/mchose-battery, no explicit license found and not used as code.
+Other investigated starting points include tauri-apps/tray-icon (Apache-2.0), aliezzzz/mchose-battery (MIT) and Tensyd/mchose-battery. Hardware compatibility with aliezzzz/mchose-battery was unverified. No explicit license was found for Tensyd/mchose-battery, and its code was not used.
 
-The A7 V3 Pro packet format was independently implemented from the vendor's public driver behavior and verified against a real receiver. No MCHOSE application, firmware, JavaScript bundle or branding assets are distributed with this project.
+The mouse receiver packet format was independently implemented from the vendor's public driver behavior and verified against a real receiver. No vendor application, firmware, JavaScript bundle or branding assets are distributed with this project.
 
 Cargo.lock records the exact dependency versions; each dependency retains its upstream license.
 
@@ -27,11 +27,13 @@ The v0.2 system battery provider references the MIT-licensed HaloBattery provide
 
 Agent CLI argument parsing uses clap 4.6.7 (MIT OR Apache-2.0, MIT option) and its locked dependencies. Redistribution notices for clap, clap_builder, clap_derive, clap_lex, anstyle, heck and strsim are retained under vendor/dependency-licenses/. No MCP runtime or local-socket server is included.
 
-The 41E4:2001 keyboard battery path references public packet captures in HaloBattery at 73e229cbee2e97fad659fcd96c78afdfa78488fb (MIT; notice already retained). Public numerical protocol facts were cross-checked against kuz-1/mchosebar fc18f6952ce167fda6a6aea60af6fd8d47223194 (GPL-3.0); no GPL implementation or assets were copied.
+The wireless keyboard battery path references public packet captures in HaloBattery at 73e229cbee2e97fad659fcd96c78afdfa78488fb (MIT). The MIT notice is retained. Public numerical protocol facts were cross-checked against kuz-1/mchosebar fc18f6952ce167fda6a6aea60af6fd8d47223194 (GPL-3.0). No GPL implementation or assets were copied.
 
-The MOMENTUM 4 read-only GAIA protocol was independently implemented using packet captures and framing specifications from Ariazonaa/momentum-control 1694dc48623b507328c8d28739d7a2e01326b505 (MIT). The original Copyright (c) 2026 Ariazonaa notice and full license are retained in vendor/MOMENTUM-CONTROL-MIT.txt. Windows container metadata lookup references Ariazonaa/PeripheralBatteryPlugin 8b90b8289ce97bb99927467eea44a934d0f755f9 (MIT) as an API usage pattern, without copied implementation. Direct windows-collections 0.3.2 uses the already redistributed Microsoft MIT notice.
+The wired keyboard battery reader uses report framing and a read-only command from a public web driver. These protocol facts were verified against a physical device. [M HUB web driver](https://www.mchose.com.cn/assets/main-CTMcJfPE.js)
 
-Standard BLE Battery Service and paired endpoint discovery use Microsoft Windows SDK contracts and official Windows-universal-samples API usage examples, independently implemented in Rust. Direct windows-future 0.3.2 is already part of windows-rs and covered by the retained Microsoft MIT dependency notice; no extra async runtime or third-party protocol daemon is shipped. Public MCHOSE model-table numerical facts identify the A7 V3 Pro USB 4031 and receiver 1014/1018 interfaces; no official application code or firmware is redistributed.
+The headset's read-only GAIA protocol was independently implemented using packet captures and framing specifications from Ariazonaa/momentum-control 1694dc48623b507328c8d28739d7a2e01326b505 (MIT). The original Copyright (c) 2026 Ariazonaa notice and full license are retained in vendor/MOMENTUM-CONTROL-MIT.txt. Windows container metadata lookup references Ariazonaa/PeripheralBatteryPlugin 8b90b8289ce97bb99927467eea44a934d0f755f9 (MIT) as an API usage pattern, without copied implementation. Direct windows-collections 0.3.2 uses the already redistributed Microsoft MIT notice.
+
+Standard BLE Battery Service and paired endpoint discovery use Microsoft Windows SDK contracts and official Windows-universal-samples API usage examples, independently implemented in Rust. Direct windows-future 0.3.2 is part of windows-rs and covered by the retained Microsoft MIT dependency notice. No extra async runtime or third-party protocol daemon is shipped. Public vendor model-table facts identify USB and receiver interfaces. The project redistributes no official application code or firmware.
 
 
 v0.3 uses Velopack 1.3.39-g8d2844f (MIT) for native delta/installer support, zip 9.8.2 (MIT) for local diagnostic archives, rust-i18n 4.2.4 (MIT) for compiled localization and RustCrypto sha2 0.11 (MIT OR Apache-2.0) for installation digest checks. Original notices and locked dependency notices are retained in vendor/dependency-licenses/. The separately pinned vpk build tool does not introduce a .NET application runtime.

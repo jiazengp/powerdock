@@ -1,4 +1,6 @@
+mod read_error;
 mod tracking;
+pub use read_error::{Failure, ReadError};
 pub use tracking::Tracked;
 use tracking::fresh;
 mod selection;
@@ -138,6 +140,7 @@ pub enum Source {
     Mchose,
     MchoseUsb,
     MchoseKeyboard,
+    MchoseKeyboardUsb,
     Sennheiser,
     BluetoothGatt,
     Windows,
@@ -157,6 +160,7 @@ impl Source {
             Self::Mchose => "MCHOSE · 2.4G",
             Self::MchoseUsb => "MCHOSE · USB",
             Self::MchoseKeyboard => "MCHOSE 键盘 · 2.4G",
+            Self::MchoseKeyboardUsb => "键盘 · USB 直读",
             Self::Sennheiser => "Sennheiser · 蓝牙直读",
             Self::BluetoothGatt => "蓝牙标准电量 · 直读",
             Self::Windows => "Windows 系统电量",
@@ -240,7 +244,7 @@ pub struct Sample {
     /// Battery receipt can precede the latest live connection/attempt check.
     #[serde(skip)]
     pub value_observation: Option<(u64, Instant)>,
-    pub result: Result<Reading, String>,
+    pub result: Result<Reading, ReadError>,
     pub components: Vec<Component>,
 }
 

@@ -2,6 +2,164 @@ use super::*;
 use crate::monitor::worker::transfer_link_observation;
 
 #[test]
+fn usb_hid_identity_survives_disabling_windows_metadata() {
+    let container = "physical-device";
+    let discover = |policy: &settings::ProviderPreferences| {
+        let mut targets = assemble_targets(
+            &[],
+            Vec::new(),
+            |read_windows, _| vec![system::Peripheral::test_usb(container, read_windows)],
+            vec![hid_standard::Device::test_associated(
+                container,
+                "battery-interface",
+            )],
+            policy,
+        );
+        prioritize_targets(&mut targets, policy);
+        assert_eq!(targets.len(), 1);
+        targets.pop().unwrap()
+    };
+    let mut policy = settings::ProviderPreferences::default();
+    policy
+        .enabled_experimental
+        .insert(settings::Profile::HidStandardExperimental);
+    let with_windows = discover(&policy);
+    assert_eq!(
+        with_windows.sources(),
+        vec![Source::Windows, Source::HidStandard]
+    );
+
+    policy
+        .disabled_readers
+        .insert(settings::Reader::WindowsMetadata);
+    let without_windows = discover(&policy);
+    assert_eq!(
+        without_windows.id(),
+        with_windows.id(),
+        "reader policy must not change the physical device ID"
+    );
+    let proof = battery::key("container", container);
+    assert!(matches!(without_windows.sample().identity, Evidence::Strong(p) if p == proof));
+    assert_eq!(without_windows.sources(), vec![Source::HidStandard]);
+}
+
+#[test]
+fn keyboard_candidate_keeps_enabled_fallback_before_admission() {
+    let container = "keyboard-container";
+    let keyboard = keyboard_receiver(container);
+    let mut policy = settings::ProviderPreferences::default();
+    policy
+        .enabled_experimental
+        .insert(settings::Profile::HidStandardExperimental);
+    let mut standard = hid_standard::Device::test_route("");
+    standard.container = Some(container.into());
+    let mut targets = assemble_targets(
+        &[keyboard],
+        Vec::new(),
+        |_, _| Vec::new(),
+        vec![standard],
+        &policy,
+    );
+    prioritize_targets(&mut targets, &policy);
+    assert_eq!(
+        targets.len(),
+        1,
+        "one physical keyboard should occupy one slot"
+    );
+    let target = targets.pop().unwrap();
+    assert_eq!(
+        target.sources(),
+        vec![Source::MchoseKeyboard, Source::HidStandard]
+    );
+
+    // Both paths are empty and safely fail to open. The retired epoch instead
+    // lets the secondary reader signal cancellation before opening a handle.
+    let read = |policy: &settings::ProviderPreferences, epoch: u64| {
+        let mut sample = target.sample_for(policy);
+        let error = super::reader::Reader::new()
+            .read(&target, &mut sample, &AtomicU64::new(epoch), 1, policy)
+            .unwrap_err();
+        (error.code(), sample.source)
+    };
+    assert_eq!(
+        read(&policy, 1),
+        (Failure::ReadFailed, Source::MchoseKeyboard)
+    );
+    assert_eq!(read(&policy, 2), (Failure::Cancelled, Source::HidStandard));
+    policy
+        .disabled_readers
+        .insert(settings::Reader::MchoseKeyboardHid);
+    assert_eq!(read(&policy, 2), (Failure::Cancelled, Source::HidStandard));
+}
+
+#[test]
+fn rediscovery_keeps_receiver_route_when_private_keyboard_reader_is_disabled() {
+    let container = "keyboard-container";
+    let native = keyboard_receiver(container);
+    let discover = |policy: &settings::ProviderPreferences| {
+        let mut targets = assemble_targets(
+            std::slice::from_ref(&native),
+            vec![],
+            |_, _| vec![],
+            vec![hid_standard::Device::test_associated(
+                container,
+                "battery-interface",
+            )],
+            policy,
+        );
+        let catalog = prioritize_targets(&mut targets, policy);
+        assert_eq!(targets.len(), 1);
+        (targets.pop().unwrap(), catalog[0].sources.clone())
+    };
+    let mut policy = settings::ProviderPreferences::default();
+    policy
+        .enabled_experimental
+        .insert(settings::Profile::HidStandardExperimental);
+    let (initial, _) = discover(&policy);
+    policy
+        .disabled_readers
+        .insert(settings::Reader::MchoseKeyboardHid);
+    let (fallback, sources) = discover(&policy);
+    assert_eq!(fallback.id(), initial.id());
+    assert!(matches!(fallback.sample().identity, Evidence::Route(route) if route == initial.id()));
+    assert_eq!(sources, [Source::HidStandard]);
+    let mut snapshot = Snapshot {
+        generation: 1,
+        devices: vec![],
+        catalog: vec![],
+        error: None,
+    };
+    snapshot.reconcile(&[fallback], &policy);
+    assert_eq!(snapshot.devices[0].source, Source::HidStandard);
+    assert!(
+        snapshot.devices[0]
+            .result
+            .as_ref()
+            .is_err_and(ReadError::is_pending)
+    );
+}
+
+#[test]
+fn present_usb_and_paired_bluetooth_share_one_monitoring_slot() {
+    let container = "one-physical-peripheral";
+    let bluetooth = system::Peripheral::test_paired(container, true);
+    let policy = settings::ProviderPreferences::default();
+    let mut targets = assemble_targets(
+        &[],
+        vec![bluetooth.clone()],
+        |read_windows, _| vec![system::Peripheral::test_usb(container, read_windows)],
+        vec![],
+        &policy,
+    );
+    let catalog = prioritize_targets(&mut targets, &policy);
+    assert_eq!(catalog.len(), 1);
+    assert!(matches!(&targets[0], Target::Windows(p) if p.is_usb()));
+    let after_unplug =
+        assemble_targets(&[], vec![bluetooth.clone()], |_, _| vec![], vec![], &policy);
+    assert!(after_unplug == [Target::Windows(bluetooth)]);
+}
+
+#[test]
 fn yjx_routes_share_policy_source_and_identity_transport() {
     let mut d = device::Device {
         path: vec![],
@@ -13,6 +171,8 @@ fn yjx_routes_share_policy_source_and_identity_transport() {
         usage: 0x10,
         input_bytes: 65,
         output_bytes: 65,
+        feature_bytes: 0,
+        node: 0,
     };
     let mut p = settings::ProviderPreferences::default();
     let rf = Target::Mchose(d.clone());
@@ -95,8 +255,14 @@ fn revoked_keyboard_profile_is_rejected_at_worker_execution_boundary() {
         usage: 2,
         input_bytes: 20,
         output_bytes: 20,
+        feature_bytes: 0,
+        node: 0,
     };
-    let target = Target::Keyboard(d);
+    let target = Target::Keyboard(Box::new(CompositeTarget {
+        device: d,
+        windows: None,
+        standard: None,
+    }));
     policy
         .enabled_experimental
         .insert(settings::Profile::MchoseSinowealthExperimental);
@@ -119,6 +285,8 @@ fn hidpp_interface(container: &str, product_id: u16) -> device::Device {
         usage: 2,
         input_bytes: 20,
         output_bytes: 20,
+        feature_bytes: 0,
+        node: 0,
     }
 }
 #[test]
@@ -303,6 +471,7 @@ fn disabled_windows_readers_do_not_consume_monitoring_slots() {
 }
 #[test]
 fn topology_merge_keeps_other_readings_and_marks_only_new_devices_pending() {
+    let policy = settings::ProviderPreferences::default();
     let mouse = target("mouse", "receiver-a");
     let removed = target("removed", "receiver-old");
     let added = target("added", "receiver-new");
@@ -320,7 +489,7 @@ fn topology_merge_keeps_other_readings_and_marks_only_new_devices_pending() {
         catalog: Vec::new(),
         error: None,
     };
-    state.reconcile(&[mouse.clone(), added.clone()]);
+    state.reconcile(&[mouse.clone(), added.clone()], &policy);
     assert_eq!(state.generation, 7);
     assert_eq!(state.devices.len(), 2);
     let preserved = state
@@ -344,7 +513,7 @@ fn topology_merge_keeps_other_readings_and_marks_only_new_devices_pending() {
             .result
             .is_err()
     );
-    state.reconcile(std::slice::from_ref(&mouse));
+    state.reconcile(std::slice::from_ref(&mouse), &policy);
     assert_eq!(state.devices.len(), 1);
     assert_eq!(state.devices[0].id, mouse.id());
     assert_eq!(state.devices[0].at, 1234);

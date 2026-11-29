@@ -1,6 +1,42 @@
 //! Native window dispatch, reentrancy fencing and deferred events.
 use super::*;
 
+const TOPOLOGY_DELAY_MS: u32 = 300;
+
+fn queue_topology(context: &Context, hwnd: HWND, path: Option<String>) {
+    let mut pending = context.pending_topology.borrow_mut();
+    let interfaces = pending.get_or_insert_with(Vec::new);
+    if let Some(path) = path
+        && !interfaces.iter().any(|old| old.eq_ignore_ascii_case(&path))
+    {
+        interfaces.push(path);
+    }
+    drop(pending);
+    if !context.topology_timer_armed.get() && !arm_topology_timer(context, hwnd) {
+        // Deliver once through the message queue if Windows could not arm the timer.
+        unsafe { PostMessageW(hwnd, WM_TIMER, TIMER_TOPOLOGY, 0) };
+    }
+}
+
+fn arm_topology_timer(context: &Context, hwnd: HWND) -> bool {
+    let armed = unsafe { SetTimer(hwnd, TIMER_TOPOLOGY, TOPOLOGY_DELAY_MS, None) } != 0;
+    context.topology_timer_armed.set(armed);
+    armed
+}
+
+fn deliver_topology(context: &Context, hwnd: HWND, app: &App) {
+    let topology = context.pending_topology.take();
+    if !app.demo
+        && let Some(interfaces) = topology
+        && let Some(tx) = &app.tx
+        && let Err(mpsc::TrySendError::Full(Command::TopologyChanged { interfaces })) =
+            tx.try_send(Command::TopologyChanged { interfaces })
+    {
+        context.pending_topology.replace(Some(interfaces));
+        arm_topology_timer(context, hwnd);
+    }
+}
+
 pub(super) unsafe extern "system" fn wndproc(
     hwnd: HWND,
     message: u32,
@@ -17,8 +53,12 @@ pub(super) unsafe extern "system" fn wndproc(
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         let context = &*pointer;
-        // HID arrival/removal can be synchronously reentrant. Queue only interface
-        // identities here, before borrowing App, and coalesce the PnP burst.
+        // Device change broadcasts can be synchronously reentrant. Queue them
+        // before borrowing App, with a deadline based on the first event.
+        if message == WM_DEVICECHANGE && wparam == DBT_DEVNODES_CHANGED as usize {
+            queue_topology(context, hwnd, None);
+            return 1;
+        }
         if message == WM_DEVICECHANGE
             && (wparam == DBT_DEVICEARRIVAL as usize || wparam == DBT_DEVICEREMOVECOMPLETE as usize)
             && lparam != 0
@@ -36,14 +76,11 @@ pub(super) unsafe extern "system" fn wndproc(
                     .iter()
                     .position(|unit| *unit == 0)
                     .unwrap_or(units.len());
-                let path = String::from_utf16_lossy(&units[..end]);
-                let mut pending = context.pending_interfaces.borrow_mut();
-                if !path.is_empty() && !pending.iter().any(|old| old.eq_ignore_ascii_case(&path)) {
-                    pending.push(path);
+                if end != 0 {
+                    queue_topology(context, hwnd, Some(String::from_utf16_lossy(&units[..end])));
                 }
-                SetTimer(hwnd, TIMER_TOPOLOGY, 300, None);
             }
-            return 0;
+            return 1;
         }
         // Calls into the Shell or another UI process may synchronously dispatch messages.
         if context.active.replace(true) {
@@ -198,17 +235,8 @@ pub(super) unsafe extern "system" fn wndproc(
                     PostQuitMessage(0);
                 } else if wparam == TIMER_TOPOLOGY {
                     KillTimer(hwnd, TIMER_TOPOLOGY);
-                    let interfaces = std::mem::take(&mut *context.pending_interfaces.borrow_mut());
-                    if !app.demo
-                        && let Some(tx) = &app.tx
-                        && let Err(mpsc::TrySendError::Full(Command::TopologyChanged {
-                            interfaces,
-                            ..
-                        })) = tx.try_send(Command::TopologyChanged { interfaces })
-                    {
-                        context.pending_interfaces.borrow_mut().extend(interfaces);
-                        SetTimer(hwnd, TIMER_TOPOLOGY, 300, None);
-                    }
+                    context.topology_timer_armed.set(false);
+                    deliver_topology(context, hwnd, app);
                 } else if wparam == TIMER_NOTICE {
                     app.on_notice_timer();
                 } else if wparam == TIMER_UPDATE {
@@ -224,6 +252,9 @@ pub(super) unsafe extern "system" fn wndproc(
                     );
                     app.publish_state();
                 } else if wparam == TIMER_STALE {
+                    if !context.topology_timer_armed.get() {
+                        deliver_topology(context, hwnd, app);
+                    }
                     app.flush_deferred_notices();
                     if !app.demo {
                         app.select_current();

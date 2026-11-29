@@ -1,5 +1,53 @@
 use super::reader::{read_connected, standard_hid_fallback};
 use super::*;
+
+#[test]
+fn usb_query_uses_actual_source_and_preserves_standard_priority() {
+    let mut usb = Peripheral::test_usb("physical-device", true);
+    let mut source = Source::LogitechHidpp;
+    let mut connection = Some(true);
+    let mut policy = crate::settings::ProviderPreferences::default();
+    let reading = |percent| {
+        Reading::new(
+            battery::Value::reported(percent),
+            Kind::Mouse,
+            Power::Unknown,
+        )
+    };
+
+    let result = usb.finish_query(
+        Ok(reading(42)),
+        &mut source,
+        &mut connection,
+        &policy,
+        |_| panic!("no standard HID reader configured"),
+    );
+    assert_eq!(result.unwrap().percent(), Some(42));
+    assert_eq!(
+        source,
+        Source::Windows,
+        "must label the metadata reading as cached"
+    );
+
+    usb.standard_hid = Some(hid_standard::Device::test_associated(
+        "physical-device",
+        "standard",
+    ));
+    policy
+        .enabled_experimental
+        .insert(crate::settings::Profile::HidStandardExperimental);
+    source = Source::SteelSeries;
+    let result = usb.finish_query(
+        Ok(reading(42)),
+        &mut source,
+        &mut connection,
+        &policy,
+        |_| Ok(reading(75)),
+    );
+    assert_eq!(result.unwrap().percent(), Some(75));
+    assert_eq!(source, Source::HidStandard);
+}
+
 #[test]
 fn paired_catalog_absence_does_not_erase_present_classic_brand_candidates() {
     let headset = Peripheral::test_classic_headset("any-display-name");
@@ -13,7 +61,10 @@ fn paired_catalog_absence_does_not_erase_present_classic_brand_candidates() {
     let result: Result<(), _> = read_connected([Some(false), None], |_| {
         panic!("Offline history must never query a protocol")
     });
-    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err().code(),
+        crate::battery::Failure::Disconnected
+    );
 }
 #[test]
 fn hid_fallback_is_independent_of_bt_connection_and_preserves_better_sources() {
@@ -110,6 +161,7 @@ fn discovered(le: bool, kind: Kind, connected: bool, node: u32) -> Peripheral {
         container: Some("physical-device".into()),
         kind,
         connected_hint: connected,
+        usb: None,
         nodes: if node == 0 { Vec::new() } else { vec![node] },
         classic: (!le).then_some(endpoint.clone()),
         low_energy: le.then_some(endpoint),
@@ -150,7 +202,7 @@ fn unavailable_classic_does_not_mask_live_le_battery_service() {
             assert!(le, "offline or unknown Classic must not be read");
             Ok(73)
         });
-        assert_eq!(result, Ok(73));
+        assert_eq!(result.unwrap(), 73);
     }
     let mut attempts = Vec::new();
     let result = read_connected([Some(true), Some(true)], |le| {
@@ -161,13 +213,13 @@ fn unavailable_classic_does_not_mask_live_le_battery_service() {
             Err("no Classic battery metadata".into())
         }
     });
-    assert_eq!(result, Ok(73));
+    assert_eq!(result.unwrap(), 73);
     assert_eq!(attempts, [false, true]);
     let result = read_connected([Some(true), Some(true)], |le| {
         assert!(!le, "available Classic cache retains its existing priority");
         Ok(42)
     });
-    assert_eq!(result, Ok(42));
+    assert_eq!(result.unwrap(), 42);
 }
 #[test]
 fn aep_hints_cannot_authorize_a_battery_read_without_live_connection() {
@@ -178,7 +230,7 @@ fn aep_hints_cannot_authorize_a_battery_read_without_live_connection() {
         [Some(false), Some(false)],
         [Some(false), None],
     ] {
-        let result: Result<u8, String> = read_connected(statuses, |_| {
+        let result: Result<u8, _> = read_connected(statuses, |_| {
             panic!("neither endpoint has a confirmed live connection");
         });
         assert!(result.is_err());

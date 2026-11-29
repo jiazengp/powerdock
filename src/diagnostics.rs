@@ -14,7 +14,7 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tracing_appender::{
     non_blocking::{ErrorCounter, NonBlockingBuilder, WorkerGuard},
@@ -142,8 +142,46 @@ pub fn record(event: &str, details: Value) {
 pub fn error(event: &str, details: Value) {
     tracing::error!(session=session(),pid=std::process::id(),event,details=%sanitized_value(details));
 }
+pub fn warn(event: &str, details: Value) {
+    tracing::warn!(session=session(),pid=std::process::id(),event,details=%sanitized_value(details));
+}
 pub fn debug(event: &str, details: Value) {
     tracing::debug!(session=session(),pid=std::process::id(),event,details=%sanitized_value(details));
+}
+pub fn device_query(
+    sample: &crate::battery::Sample,
+    elapsed: Duration,
+    failures: u64,
+    retry_after: Option<Duration>,
+) {
+    if !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
+    let elapsed_ms = elapsed.as_millis() as u64;
+    let retry_after_ms = retry_after.map(|delay| delay.as_millis() as u64);
+    let error_code = sample
+        .result
+        .as_ref()
+        .err()
+        .and_then(crate::battery::ReadError::reported_code);
+    let details = sanitized_value(json!({
+        "id": sample.id,
+        "source": sample.source,
+        "elapsed_ms": elapsed_ms,
+        "error_code": error_code,
+        "result": sample.result,
+        "failures": failures,
+        "retry_after_ms": retry_after_ms,
+    }));
+    tracing::debug!(
+        session = session(),
+        pid = std::process::id(),
+        event = "device_query",
+        elapsed_ms,
+        error_code = details["error_code"].as_str(),
+        retry_after_ms,
+        details = %details,
+    );
 }
 pub fn next_request() -> u64 {
     REQUEST.fetch_add(1, Ordering::Relaxed)
@@ -229,7 +267,7 @@ fn summarize_log_details(text: &str) -> String {
     let Ok(Value::Object(details)) = serde_json::from_str::<Value>(text) else {
         return text.chars().take(MAX_RECENT_DETAILS).collect();
     };
-    const FIELDS: [&str; 19] = [
+    const FIELDS: [&str; 22] = [
         "component",
         "child_pid",
         "page",
@@ -243,12 +281,15 @@ fn summarize_log_details(text: &str) -> String {
         "source",
         "version",
         "role",
+        "error_code",
+        "os_error_code",
         "error",
         "message",
         "exit_code",
         "success",
         "bytes",
         "duration_ms",
+        "retry_after_ms",
     ];
     let mut values = std::collections::BTreeMap::new();
     for scope in [

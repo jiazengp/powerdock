@@ -8,7 +8,7 @@ fn expired_budget_cannot_start_io_even_with_idle_capacity() {
     let stopped = AtomicBool::new(false);
     let expired = Instant::now() - Duration::from_millis(1);
     assert!(
-        matches!(gate.acquire("idle", &epoch, 1, &stopped, expired), Err(error) if error.starts_with("budget_deferred:"))
+        matches!(gate.acquire("idle", &epoch, 1, &stopped, expired), Err(error) if error.code() == Failure::BudgetDeferred)
     );
     assert_eq!(gate.state.lock().unwrap().0, 0);
 }
@@ -27,7 +27,7 @@ fn deadline_is_rechecked_after_waiting_for_admission_lock() {
         waiting
             .acquire("late", &epoch, 1, &stopped, deadline)
             .map(|_| ())
-            .map_err(|e| Failure::from_error(&e))
+            .map_err(|e| e.code())
     });
     let deadline = ready.recv_timeout(Duration::from_secs(2)).unwrap();
     thread::sleep(deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
@@ -64,7 +64,7 @@ fn epoch_or_stop_cancels_an_entered_wait_before_capacity_is_released() {
                 Instant::now() + Duration::from_secs(5),
             );
             finished
-                .send(outcome.map(|_| ()).map_err(|e| Failure::from_error(&e)))
+                .send(outcome.map(|_| ()).map_err(|e| e.code()))
                 .unwrap();
         });
         let deadline = Instant::now() + Duration::from_secs(2);

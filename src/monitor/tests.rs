@@ -33,7 +33,7 @@ fn hundred_topology_and_policy_cycles_fence_late_work_and_release_budget() {
         let current = target(&format!("unit-{cycle}"), "fast-receiver");
         let id = current.id();
         publisher.change(cycle, |state| {
-            state.reconcile(std::slice::from_ref(&current))
+            state.reconcile(std::slice::from_ref(&current), &controls.policy())
         });
         let epoch = Arc::new(AtomicU64::new(1));
         let (tx, rx) = mpsc::sync_channel(2);
@@ -41,7 +41,7 @@ fn hundred_topology_and_policy_cycles_fence_late_work_and_release_budget() {
             id: id.clone(),
             session: cycle,
             epoch: Arc::downgrade(&epoch),
-            target: current,
+            target: Arc::new(current),
             wake: tx,
         });
         let fast = gate
@@ -186,13 +186,185 @@ fn topology_debounce_and_periodic_repair_use_deadlines_without_idle_spin() {
     );
     assert!(clock.due(t + Duration::from_millis(301300)));
 }
+
+#[test]
+fn generic_device_change_requires_discovery_even_without_a_hid_path() {
+    let (_tx, rx) = mpsc::sync_channel(1);
+    let batch = Batch::collect(Some(Command::TopologyChanged { interfaces: vec![] }), &rx);
+    assert_eq!(batch.topology, Some(vec![]));
+    assert!(batch.needs_discovery());
+}
+
+#[test]
+fn connection_changes_wake_same_kind_peers_with_stable_interfaces() {
+    let mouse = target("receiver", "rf-path");
+    let wired = Target::Hid(hid_standard::Device::test_route("wired-path"));
+    let mut bluetooth = system::Peripheral::test_paired("paired", false);
+    let offline = Target::Windows(bluetooth.clone());
+    let before = [&mouse, &wired, &offline];
+    assert!(
+        changed_connection_kinds(
+            &before,
+            &[mouse.clone(), wired.clone(), offline.clone()],
+            &[],
+            None,
+            None,
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        changed_connection_kinds(&before, &[mouse.clone(), offline.clone()], &[], None, None),
+        [Kind::Mouse]
+    );
+    assert_eq!(
+        changed_connection_kinds(
+            &[&mouse, &offline],
+            &[mouse.clone(), wired.clone(), offline.clone()],
+            &[],
+            None,
+            None,
+        ),
+        [Kind::Mouse]
+    );
+    assert_eq!(
+        changed_connection_kinds(
+            &before,
+            &[mouse.clone(), wired.clone(), offline.clone()],
+            &["WIRED-PATH".into()],
+            None,
+            None,
+        ),
+        [Kind::Mouse]
+    );
+    bluetooth.connected_hint = true;
+    bluetooth.kind = Kind::Keyboard;
+    let online = Target::Windows(bluetooth);
+    assert_eq!(
+        changed_connection_kinds(
+            &before,
+            &[mouse.clone(), wired.clone(), online.clone()],
+            &[],
+            None,
+            None,
+        ),
+        [Kind::Keyboard]
+    );
+    assert_eq!(
+        changed_connection_kinds(
+            &[&mouse, &wired, &online],
+            &[mouse.clone(), wired.clone(), offline],
+            &[],
+            None,
+            None,
+        ),
+        [Kind::Keyboard]
+    );
+}
+
+#[test]
+fn unmonitored_usb_keyboard_arrival_and_removal_wake_its_receiver() {
+    let keyboard = input_collection("wire-keyboard", 1, 6);
+    let policy = settings::ProviderPreferences::default();
+    assert!(
+        assemble_targets(
+            std::slice::from_ref(&keyboard),
+            vec![],
+            |_, _| vec![],
+            vec![],
+            &policy
+        )
+        .is_empty()
+    );
+    let present = hid_topology(&[keyboard]);
+    let absent = HidTopology::default();
+    let mut receiver = hid_standard::Device::test_route("keyboard-receiver");
+    receiver.kind = Kind::Keyboard;
+    let current = [Target::Hid(receiver), target("mouse", "other-receiver")];
+    let previous = current.iter().collect::<Vec<_>>();
+    for (before, after) in [(&absent, &present), (&present, &absent)] {
+        assert_eq!(
+            changed_connection_kinds(&previous, &current, &[], Some(before), Some(after)),
+            [Kind::Keyboard]
+        );
+    }
+    assert!(
+        changed_connection_kinds(&previous, &current, &[], Some(&present), None).is_empty(),
+        "failed enumeration is not a removal"
+    );
+    assert!(
+        changed_connection_kinds(&previous, &current, &[], Some(&present), Some(&present))
+            .is_empty()
+    );
+}
+
+#[test]
+fn vendor_collection_event_wakes_both_input_kinds_in_its_container() {
+    let devices = [
+        input_collection("keyboard-interface", 1, 6),
+        input_collection("mouse-interface", 1, 2),
+        input_collection("vendor-interface", 0xff00, 1),
+    ];
+    let topology = hid_topology(&devices);
+    assert_eq!(
+        changed_connection_kinds(
+            &[],
+            &[],
+            &["VENDOR-INTERFACE".into()],
+            Some(&topology),
+            Some(&topology)
+        ),
+        [Kind::Mouse, Kind::Keyboard]
+    );
+}
+
+#[test]
+fn connection_changes_skip_offline_bluetooth_and_unclassified_peers() {
+    let mut bluetooth = system::Peripheral::test_paired("other-paired-device", false);
+    bluetooth.kind = Kind::Mouse;
+    assert!(connection_changed_for(
+        &target("receiver", "receiver-path"),
+        &[Kind::Mouse]
+    ));
+    assert!(!connection_changed_for(
+        &Target::Windows(bluetooth.clone()),
+        &[Kind::Mouse]
+    ));
+    bluetooth.kind = Kind::Other;
+    bluetooth.connected_hint = true;
+    assert!(!connection_changed_for(
+        &Target::Windows(bluetooth),
+        &[Kind::Other]
+    ));
+}
+
+fn input_collection(path: &str, usage_page: u16, usage: u16) -> device::Device {
+    device::Device {
+        path: path.encode_utf16().chain(Some(0)).collect(),
+        node: 0,
+        container: Some("input-container".into()),
+        vendor_id: 0,
+        product_id: 0,
+        product: String::new(),
+        usage_page,
+        usage,
+        input_bytes: 8,
+        output_bytes: 0,
+        feature_bytes: 0,
+    }
+}
+
+pub(super) fn keyboard_receiver(container: &str) -> device::Device {
+    let mut d = input_collection("", 0xff02, 2);
+    d.container = Some(container.into());
+    d.product = "Test keyboard".into();
+    d.vendor_id = 0x41e4;
+    d.product_id = 0x2001;
+    d.input_bytes = 20;
+    d.output_bytes = 20;
+    d
+}
 #[test]
 fn typed_retry_classes_bound_failures_and_keep_unknown_readings_out_of_retry_storms() {
-    assert_eq!(Failure::from_error(mchose::a7::BUSY), Failure::Busy);
-    assert_eq!(
-        Failure::from_error(mchose::keyboard::WAITING),
-        Failure::SleepSuspected
-    );
     assert_eq!(next_poll(Some(Failure::Busy), 60, 5, false), 30);
     assert_eq!(next_poll(Some(Failure::AccessDenied), 30, 1, false), 300);
     assert_eq!(next_poll(None, 30, 0, true), 300);
@@ -247,14 +419,14 @@ fn mouse_profile_changes_preserve_other_profiles_and_cancel_only_their_own_epoch
             id: a7.id(),
             session: 1,
             epoch: Arc::downgrade(&a),
-            target: a7,
+            target: Arc::new(a7),
             wake: a_tx,
         },
         Registration {
             id: yjx.id(),
             session: 2,
             epoch: Arc::downgrade(&b),
-            target: yjx,
+            target: Arc::new(yjx),
             wake: b_tx,
         },
     ];
@@ -289,14 +461,16 @@ fn provider_changes_cancel_only_affected_inflight_work_and_do_not_apply_on_noop(
             id: "headset".into(),
             session: 1,
             epoch: Arc::downgrade(&a),
-            target: Target::Windows(system::Peripheral::test_classic_headset("headset")),
+            target: Arc::new(Target::Windows(system::Peripheral::test_classic_headset(
+                "headset",
+            ))),
             wake: a_tx,
         },
         Registration {
             id: "mouse".into(),
             session: 2,
             epoch: Arc::downgrade(&b),
-            target: target("mouse", "mouse"),
+            target: Arc::new(target("mouse", "mouse")),
             wake: b_tx,
         },
     ];
@@ -331,5 +505,7 @@ pub(super) fn target(identity: &str, path: &str) -> Target {
         usage: 1,
         input_bytes: 64,
         output_bytes: 64,
+        feature_bytes: 0,
+        node: 0,
     })
 }

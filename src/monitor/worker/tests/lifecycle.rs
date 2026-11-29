@@ -39,7 +39,7 @@ fn hundred_real_worker_cycles_reject_late_reads_on_revoke_stop_and_topology_chan
         fixture.controls.apply(enabled.clone());
         let generation = fixture.publisher.generation.load(Ordering::Acquire);
         fixture.publisher.change(generation, |snapshot| {
-            snapshot.reconcile(&[changing.clone(), unaffected.clone()]);
+            snapshot.reconcile(&[changing.clone(), unaffected.clone()], &enabled);
             *snapshot
                 .devices
                 .iter_mut()
@@ -78,7 +78,7 @@ fn hundred_real_worker_cycles_reject_late_reads_on_revoke_stop_and_topology_chan
                 let next = generation + 1;
                 fixture.publisher.generation.store(next, Ordering::Release);
                 fixture.publisher.change(next, |snapshot| {
-                    snapshot.reconcile(&[changing.clone(), unaffected.clone()])
+                    snapshot.reconcile(&[changing.clone(), unaffected.clone()], &enabled)
                 });
                 late.complete(99);
                 worker.tx.try_send(()).unwrap();

@@ -5,6 +5,34 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+const CONNECTION_RETRIES: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(1)];
+
+struct ConnectionRetry {
+    next: usize,
+    due: std::time::Instant,
+}
+
+fn next_connection_retry(
+    attempt: &mut Option<ConnectionRetry>,
+    needs_retry: bool,
+    query_started: std::time::Instant,
+    query_finished: std::time::Instant,
+) -> Option<Duration> {
+    if needs_retry && let Some(retry) = attempt {
+        // A metadata wake can read early without using up the scheduled attempt.
+        if query_started < retry.due {
+            return Some(retry.due.saturating_duration_since(query_finished));
+        }
+        if let Some(&delay) = CONNECTION_RETRIES.get(retry.next) {
+            retry.next += 1;
+            retry.due = query_finished + delay;
+            return Some(delay);
+        }
+    }
+    *attempt = None;
+    None
+}
+
 pub(super) fn transfer_link_observation(sample: &mut Sample, link: &system::Link) {
     if sample.result.is_ok()
         && matches!(
@@ -23,8 +51,10 @@ pub(super) struct Worker {
     pub(super) target: Target,
     pub(super) tx: SyncSender<()>,
     force_uncached: Arc<AtomicBool>,
+    connection_changed: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
+    session: u64,
     thread: Option<thread::JoinHandle<()>>,
 }
 impl Drop for Worker {
@@ -41,10 +71,27 @@ impl Worker {
         self.force_uncached.store(true, Ordering::Release);
         let _ = self.tx.try_send(());
     }
+    pub(super) fn refresh_connection(&self) {
+        self.connection_changed.store(true, Ordering::Release);
+        self.refresh();
+    }
     pub(super) fn cancel(&self) {
         self.stop.store(true, Ordering::Release);
         self.epoch.fetch_add(1, Ordering::AcqRel);
         let _ = self.tx.try_send(());
+    }
+    pub(super) fn update_target(&mut self, target: &Target, controls: &Controls) -> bool {
+        let mut state = controls.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(registration) = state.workers.iter_mut().find(|r| r.session == self.session)
+        else {
+            return false;
+        };
+        self.target = target.clone();
+        registration.target = Arc::new(target.clone());
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        drop(state);
+        self.refresh();
+        true
     }
     pub(super) fn new(
         target: Target,
@@ -52,6 +99,7 @@ impl Worker {
         controls: Controls,
         gate: Arc<Gate>,
         initial_metadata: Option<system::MetadataBattery>,
+        connection_changed: bool,
     ) -> Self {
         Self::start(
             target,
@@ -59,6 +107,7 @@ impl Worker {
             controls,
             gate,
             initial_metadata,
+            connection_changed,
             Reader::new,
         )
     }
@@ -68,6 +117,7 @@ impl Worker {
         controls: Controls,
         gate: Arc<Gate>,
         initial_metadata: Option<system::MetadataBattery>,
+        connection_changed: bool,
         initialize: impl FnOnce() -> Reader + Send + 'static,
     ) -> Self {
         let metadata = Arc::new(Mutex::new(initial_metadata));
@@ -76,6 +126,8 @@ impl Worker {
         let (tx, rx) = mpsc::sync_channel(2);
         let force_uncached = Arc::new(AtomicBool::new(false));
         let requested_uncached = force_uncached.clone();
+        let connection_changed = Arc::new(AtomicBool::new(connection_changed));
+        let requested_connection_check = connection_changed.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let identity = target.clone();
@@ -89,7 +141,7 @@ impl Worker {
                 id: id.clone(),
                 session: session_id,
                 epoch: Arc::downgrade(&epoch),
-                target: target.clone(),
+                target: Arc::new(target.clone()),
                 wake: tx.clone(),
             });
         }
@@ -100,9 +152,8 @@ impl Worker {
         });
         let gate_key = match &target {
             Target::SteelSeries(t) => t.device.container.clone().unwrap_or_else(|| target.id()),
-            Target::Mchose(d) | Target::Keyboard(d) => {
-                d.container.clone().unwrap_or_else(|| target.id())
-            }
+            Target::Mchose(d) => d.container.clone().unwrap_or_else(|| target.id()),
+            Target::Keyboard(t) => t.device.container.clone().unwrap_or_else(|| target.id()),
             Target::Hidpp(t) => t
                 .device
                 .container
@@ -116,6 +167,7 @@ impl Worker {
             let mut timeout = Duration::ZERO;
             let mut failures = 0u64;
             let mut last_epoch = 1;
+            let mut connection_retry = None;
             while !matches!(
                 rx.recv_timeout(timeout),
                 Err(mpsc::RecvTimeoutError::Disconnected)
@@ -128,21 +180,37 @@ impl Worker {
                 if expected == u64::MAX {
                     break;
                 }
-                let mut sample = target.sample();
-                sample.session = session_id;
-                let (policy, query_expected) = {
+                let (target, policy, query_expected) = {
                     let state = controls.0.lock().unwrap_or_else(|e| e.into_inner());
-                    (state.policy.clone(), query_epoch.load(Ordering::Acquire))
+                    let Some(registration) = state.workers.iter().find(|r| r.session == session_id)
+                    else {
+                        break;
+                    };
+                    (
+                        registration.target.clone(),
+                        state.policy.clone(),
+                        query_epoch.load(Ordering::Acquire),
+                    )
                 };
+                let mut sample = target.sample_for(&policy);
+                sample.session = session_id;
                 sample.reader_epoch = query_expected;
                 if last_epoch != query_expected {
                     reader.reset();
                     failures = 0;
                     last_epoch = query_expected;
+                    connection_retry = None;
+                }
+                if requested_connection_check.swap(false, Ordering::AcqRel) {
+                    connection_retry = Some(ConnectionRetry {
+                        next: 0,
+                        due: std::time::Instant::now(),
+                    });
                 }
                 reader.link.wake = Some(wake.clone());
                 reader.link.metadata = query_metadata.lock().ok().and_then(|m| m.clone());
-                reader.link.force_uncached = requested_uncached.swap(false, Ordering::AcqRel);
+                reader.link.force_uncached =
+                    requested_uncached.swap(false, Ordering::AcqRel) || connection_retry.is_some();
                 let query_started = std::time::Instant::now();
                 let permit = gate.acquire(
                     &gate_key,
@@ -160,13 +228,28 @@ impl Worker {
                 sample.at = settings::now();
                 sample.clock = std::time::Instant::now();
                 transfer_link_observation(&mut sample, &reader.link);
-                if tracing::enabled!(tracing::Level::DEBUG) {
-                    crate::diagnostics::debug(
-                        "device_query",
-                        serde_json::json!({"id":sample.id,"source":sample.source,"elapsed_ms":query_started.elapsed().as_millis(),"result":sample.result,"failures":failures}),
-                    );
-                }
-                let failure = sample.result.as_ref().err().map(|e| Failure::from_error(e));
+                let failure = sample.result.as_ref().err().map(ReadError::code);
+                let waiting_for_connection =
+                    matches!(
+                        failure,
+                        Some(
+                            Failure::Busy
+                                | Failure::SleepSuspected
+                                | Failure::Timeout
+                                | Failure::Disconnected
+                                | Failure::BudgetDeferred
+                                | Failure::ReadFailed
+                        )
+                    ) || sample.result.as_ref().is_ok_and(|r| !r.connected);
+                let query_finished = std::time::Instant::now();
+                let connection_delay = next_connection_retry(
+                    &mut connection_retry,
+                    waiting_for_connection,
+                    query_started,
+                    query_finished,
+                );
+                let elapsed = query_finished.duration_since(query_started);
+                let previous_failures = failures;
                 if failure.is_some_and(|e| !e.soft()) {
                     failures = (failures + 1).min(5);
                     reader.clear_sessions();
@@ -176,23 +259,34 @@ impl Worker {
                 // Serialize publication against configuration changes. An old source
                 // cannot publish between cancellation and removal of its qualification.
                 let control_state = controls.0.lock().unwrap_or_else(|e| e.into_inner());
-                if query_epoch.load(Ordering::Acquire) != query_expected
-                    || stopped.load(Ordering::Acquire)
-                {
+                let accepted = query_epoch.load(Ordering::Acquire) == query_expected
+                    && !stopped.load(Ordering::Acquire);
+                let scheduled_wait = accepted.then(|| {
+                    connection_delay.unwrap_or_else(|| {
+                        Duration::from_secs(next_poll(
+                            failure,
+                            controls.interval(),
+                            failures,
+                            reader.link.subscribed,
+                        ))
+                    })
+                });
+                crate::diagnostics::device_query(
+                    &sample,
+                    elapsed,
+                    previous_failures,
+                    scheduled_wait.filter(|_| failure.is_some() || waiting_for_connection),
+                );
+                let Some(wait) = scheduled_wait else {
                     continue;
-                }
+                };
                 publisher.change(expected, |state| {
                     if let Some(entry) = state.devices.iter_mut().find(|d| d.id == sample.id) {
                         *entry = sample;
                     }
                 });
                 drop(control_state);
-                timeout = Duration::from_secs(next_poll(
-                    failure,
-                    controls.interval(),
-                    failures,
-                    reader.link.subscribed,
-                ));
+                timeout = wait;
             }
         });
         Self {
@@ -201,8 +295,10 @@ impl Worker {
             target: identity,
             tx,
             force_uncached,
+            connection_changed,
             stop,
             epoch,
+            session: session_id,
             thread: Some(thread),
         }
     }

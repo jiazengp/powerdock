@@ -1,14 +1,17 @@
 mod endpoints;
 mod properties;
+mod usb;
 use super::{gatt, hid_standard, sennheiser};
 pub(crate) use endpoints::container_event_key;
 #[cfg(test)]
 use endpoints::{endpoint_address, guid_key};
 use endpoints::{endpoint_property, supplement_endpoints, supplement_info};
 pub use properties::container;
+pub(crate) use properties::peripheral_container;
 use properties::{instance, integer, number, property, text};
 mod reader;
 pub use reader::Link;
+pub(crate) use usb::enumerate_usb;
 #[cfg(test)]
 mod kind_tests;
 #[cfg(test)]
@@ -66,6 +69,7 @@ pub struct Peripheral {
     pub container: Option<String>,
     pub kind: Kind,
     pub connected_hint: bool,
+    usb: Option<usb::Endpoint>,
     nodes: Vec<u32>,
     classic: Option<Endpoint>,
     low_energy: Option<Endpoint>,
@@ -252,6 +256,7 @@ pub fn enumerate_with(
                         container: physical,
                         kind,
                         connected_hint: false,
+                        usb: None,
                         nodes,
                         classic: (!le).then_some(endpoint.clone()),
                         low_energy: le.then_some(endpoint),

@@ -1,17 +1,22 @@
+pub(super) mod feature;
 mod overlapped;
 
 pub(crate) fn matches_interface_path(path: &[u16], changed: &[String]) -> bool {
     if changed.is_empty() || path.is_empty() {
         return false;
     }
+    let path = interface_path(path);
+    changed
+        .iter()
+        .any(|entry| entry.eq_ignore_ascii_case(&path))
+}
+
+pub(crate) fn interface_path(path: &[u16]) -> String {
     let end = path
         .iter()
         .position(|unit| *unit == 0)
         .unwrap_or(path.len());
-    let path = String::from_utf16_lossy(&path[..end]);
-    changed
-        .iter()
-        .any(|entry| entry.eq_ignore_ascii_case(&path))
+    String::from_utf16_lossy(&path[..end])
 }
 pub(super) use overlapped::Reply;
 pub(super) const QUERY_TIMEOUT: &str = "电量查询超时";
@@ -81,6 +86,8 @@ pub struct Device {
     #[serde(skip)]
     pub path: Vec<u16>,
     #[serde(skip)]
+    pub node: u32,
+    #[serde(skip)]
     pub container: Option<String>,
     pub vendor_id: u16,
     pub product_id: u16,
@@ -89,7 +96,33 @@ pub struct Device {
     pub usage: u16,
     pub input_bytes: u16,
     pub output_bytes: u16,
+    pub feature_bytes: u16,
 }
+impl Device {
+    pub(crate) fn kind(&self) -> crate::battery::Kind {
+        use crate::battery::Kind;
+        match (self.usage_page, self.usage) {
+            (1, 2) => Kind::Mouse,
+            (1, 6 | 7) => Kind::Keyboard,
+            (1, 4 | 5 | 8) => Kind::Gamepad,
+            _ => Kind::Other,
+        }
+    }
+}
+
+pub(super) fn common_kind<'a>(devices: impl Iterator<Item = &'a Device>) -> crate::battery::Kind {
+    use crate::battery::Kind;
+    let mut kinds = devices
+        .map(Device::kind)
+        .filter(|kind| *kind != Kind::Other);
+    let first = kinds.next().unwrap_or(Kind::Other);
+    if kinds.all(|kind| kind == first) {
+        first
+    } else {
+        Kind::Other
+    }
+}
+
 pub fn enumerate() -> Result<Vec<Device>, String> {
     unsafe {
         let mut guid = zeroed();
@@ -190,6 +223,7 @@ pub fn enumerate() -> Result<Vec<Device>, String> {
             };
             result.push(Device {
                 path,
+                node: info.DevInst,
                 container: super::system::container(info.DevInst),
                 vendor_id: attributes.VendorID,
                 product_id: attributes.ProductID,
@@ -198,6 +232,7 @@ pub fn enumerate() -> Result<Vec<Device>, String> {
                 usage: caps.Usage,
                 input_bytes: caps.InputReportByteLength,
                 output_bytes: caps.OutputReportByteLength,
+                feature_bytes: caps.FeatureReportByteLength,
             });
         }
         Err("HID 接口数量超过限制".into())

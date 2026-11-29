@@ -15,7 +15,7 @@ use startup::{set_startup, startup_enabled};
 
 use crate::{
     agent,
-    battery::{self, Kind, Reading, Source, Tracked},
+    battery::{self, Failure, Kind, ReadError, Reading, Source, Tracked},
     i18n, icon,
     monitor::{self, Command, Snapshot},
     notify,
@@ -226,10 +226,13 @@ impl App {
                         .controls
                         .accepts(&sample.id, sample.session, sample.reader_epoch)
                 {
-                    sample.result = Err("读取器配置已变更，等待新读数".into());
+                    sample.result = Err(ReadError::new(
+                        Failure::Cancelled,
+                        "读取器配置已变更，等待新读数",
+                    ));
                 }
                 if !self.config.providers.source(sample.source) {
-                    sample.result = Err("电量读取器已关闭".into());
+                    sample.result = Err(ReadError::new(Failure::Unsupported, "电量读取器已关闭"));
                 }
             }
             let identities = crate::identity::reconcile(
@@ -251,7 +254,7 @@ impl App {
             self.busy = snapshot
                 .devices
                 .iter()
-                .any(|d| d.result.as_ref().is_err_and(|e| e == "正在查询电量…"));
+                .any(|d| d.result.as_ref().is_err_and(ReadError::is_pending));
             let previous = std::mem::take(&mut self.devices);
             self.devices = snapshot
                 .devices
@@ -263,7 +266,7 @@ impl App {
                 .collect();
             self.prune_identity_notices(&previous);
             for device in &self.devices {
-                let summarize = |device: &Tracked| serde_json::json!({"id":device.id,"source":device.source,"connected":device.connection,"reading":device.last.as_ref().map(|(reading,_)|reading),"error":device.error});
+                let summarize = |device: &Tracked| serde_json::json!({"id":device.id,"source":device.source,"connected":device.connection,"reading":device.last.as_ref().map(|(reading,_)|reading),"error":device.error,"error_code":device.error.as_ref().and_then(ReadError::reported_code)});
                 let current = summarize(device);
                 let old = previous
                     .iter()
@@ -311,7 +314,7 @@ impl App {
             .iter()
             .find(|d| Some(&d.id) == self.selected.as_ref());
         self.last = current.and_then(|d| d.last.clone());
-        self.error = current.and_then(|d| d.error.clone());
+        self.error = current.and_then(|d| d.error.as_ref().map(|error| error.message().to_owned()));
         if current.is_none() {
             self.error = Some("没有可比较的有效电量：未知、离线和过期读数已排除".into());
         }

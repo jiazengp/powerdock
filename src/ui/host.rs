@@ -9,7 +9,8 @@ struct Context {
     app: UnsafeCell<App>,
     active: Cell<bool>,
     deferred: Cell<u32>,
-    pending_interfaces: RefCell<Vec<String>>,
+    pending_topology: RefCell<Option<Vec<String>>>,
+    topology_timer_armed: Cell<bool>,
     host: Cell<HWND>,
     generation: Arc<AtomicU64>,
 }
@@ -115,7 +116,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let context = Box::new(Context {
             active: Cell::new(true),
             deferred: Cell::new(0),
-            pending_interfaces: RefCell::new(Vec::new()),
+            pending_topology: RefCell::new(None),
+            topology_timer_armed: Cell::new(false),
             host: Cell::new(null_mut()),
             generation: generation.clone(),
             app: UnsafeCell::new(App {
@@ -191,6 +193,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
             (&filter as *const DEV_BROADCAST_DEVICEINTERFACE_W).cast(),
             DEVICE_NOTIFY_WINDOW_HANDLE,
         );
+        if app.notification.is_null() {
+            let error = std::io::Error::last_os_error();
+            crate::diagnostics::warn(
+                "hid_device_notifications_unavailable",
+                serde_json::json!({"os_error_code":error.raw_os_error(),"error":error.to_string()}),
+            );
+        }
         if demo {
             app.devices = battery::preview_devices();
             app.select_current();

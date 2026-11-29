@@ -18,6 +18,8 @@ pub(crate) fn interface(container: &str, pid: u16) -> device::Device {
         usage: 1,
         input_bytes: 65,
         output_bytes: 65,
+        feature_bytes: 0,
+        node: 0,
     }
 }
 

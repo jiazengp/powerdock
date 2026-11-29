@@ -17,6 +17,8 @@ fn mouse(pid: u16, wired: bool) -> Device {
         usage: if pid == 0x4031 { 1 } else { 0x10 },
         input_bytes: if wired && pid == 0x4031 { 64 } else { 65 },
         output_bytes: if wired && pid == 0x4031 { 64 } else { 65 },
+        feature_bytes: 0,
+        node: 0,
     }
 }
 fn reason(report: &Value, interface: usize, assessment: usize) -> &str {

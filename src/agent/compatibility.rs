@@ -123,7 +123,11 @@ fn interface(
                 Profile::MchoseSinowealthExperimental,
             ]
         } else {
-            compiled_profile = Some("mchose_keyboard");
+            compiled_profile = Some(if mchose::g75_v2_wired(d) {
+                "mchose_keyboard_usb"
+            } else {
+                "mchose_keyboard"
+            });
             vec![Profile::MchoseKeyboard]
         };
         assessments.push(assessment(
@@ -190,6 +194,7 @@ fn interface(
     };
     assessments.push(standard);
     json!({"vid":d.vendor_id,"pid":d.product_id,"usage_page":d.usage_page,"usage":d.usage,
-            "input_bytes":d.input_bytes,"output_bytes":d.output_bytes,"compiled_profile":compiled_profile,
+            "input_bytes":d.input_bytes,"output_bytes":d.output_bytes,"feature_bytes":d.feature_bytes,
+            "compiled_profile":compiled_profile,
             "qualification":qualification,"assessments":assessments})
 }

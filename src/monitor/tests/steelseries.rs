@@ -66,7 +66,7 @@ fn disabling_steelseries_revokes_only_its_epoch_and_preserves_standard_sources()
             id: target.id(),
             session,
             epoch: Arc::downgrade(&epoch),
-            target,
+            target: Arc::new(target),
             wake,
         });
         retained.push((epoch, rx));
@@ -101,6 +101,7 @@ fn disabled_steelseries_is_rejected_at_actual_reader_boundary() {
     assert!(
         result
             .unwrap_err()
+            .message()
             .starts_with("unsupported: SteelSeries reader disabled")
     );
 }

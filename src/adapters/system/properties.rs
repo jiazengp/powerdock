@@ -45,6 +45,11 @@ pub fn container(node: u32) -> Option<String> {
     }
     Some(data.iter().map(|b| format!("{b:02x}")).collect())
 }
+pub(crate) fn peripheral_container(id: &str) -> bool {
+    // Windows reserves this container for devices belonging to the computer.
+    id != "0000000000000000ffffffffffffffff"
+}
+
 pub(super) fn instance(node: u32) -> Option<String> {
     let mut data = [0u16; 512];
     if unsafe { CM_Get_Device_IDW(node, data.as_mut_ptr(), data.len() as u32, 0) } != CR_SUCCESS {

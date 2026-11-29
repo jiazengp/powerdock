@@ -1,5 +1,6 @@
 //! Qualification, transport association, stable ordering and budget-visible discovery.
 use super::*;
+use std::collections::BTreeMap;
 
 /// Discovery metadata only: admission to the read budget is not proof of connection.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -13,6 +14,43 @@ pub struct Candidate {
 pub(super) struct Discovery {
     pub(super) targets: Vec<Target>,
     pub(super) catalog: Vec<Candidate>,
+    pub(super) hid_topology: Option<HidTopology>,
+}
+
+pub(super) type HidTopology = BTreeMap<String, Vec<Kind>>;
+
+pub(super) fn hid_topology(devices: &[device::Device]) -> HidTopology {
+    fn container(d: &device::Device) -> Option<&str> {
+        d.container
+            .as_deref()
+            .filter(|c| system::peripheral_container(c))
+    }
+    let mut classes = BTreeMap::<&str, Vec<Kind>>::new();
+    for d in devices.iter().filter(|d| d.kind() != Kind::Other) {
+        if let Some(id) = container(d) {
+            let kinds = classes.entry(id).or_default();
+            if !kinds.contains(&d.kind()) {
+                kinds.push(d.kind());
+            }
+        }
+    }
+    for kinds in classes.values_mut() {
+        kinds.sort_unstable_by_key(|kind| *kind as u8);
+    }
+    // Standard input usages can classify a vendor collection in the same container.
+    devices
+        .iter()
+        .filter_map(|d| {
+            let kind = d.kind();
+            let kinds = if kind == Kind::Other {
+                classes.get(container(d)?)?.clone()
+            } else {
+                vec![kind]
+            };
+            let path = device::interface_path(&d.path);
+            (!path.is_empty()).then(|| (path.to_ascii_lowercase(), kinds))
+        })
+        .collect()
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -31,7 +69,7 @@ pub(super) enum Target {
     Hid(hid_standard::Device),
     Mchose(device::Device),
     Windows(system::Peripheral),
-    Keyboard(device::Device),
+    Keyboard(Box<CompositeTarget<device::Device>>),
 }
 impl Target {
     pub(super) fn policy_changed(
@@ -41,15 +79,22 @@ impl Target {
     ) -> bool {
         match self {
             Self::Mchose(d) => previous.mouse_device_enabled(d) != next.mouse_device_enabled(d),
-            Self::Keyboard(d) => {
-                previous.keyboard_device_enabled(d) != next.keyboard_device_enabled(d)
+            Self::Keyboard(t) => {
+                previous.keyboard_device_enabled(&t.device)
+                    != next.keyboard_device_enabled(&t.device)
+                    || previous.changed_for(next, &composite_fallback_sources(t))
             }
             _ => previous.changed_for(next, &self.sources()),
         }
     }
     pub(super) fn direct_reader_enabled(&self, policy: &settings::ProviderPreferences) -> bool {
         match self {
-            Self::Keyboard(d) => policy.keyboard_device_enabled(d),
+            Self::Keyboard(t) => {
+                policy.keyboard_device_enabled(&t.device)
+                    || composite_fallback_sources(t)
+                        .iter()
+                        .any(|s| policy.source(*s))
+            }
             Self::Mchose(d) => policy.mouse_device_enabled(d),
             Self::Hid(_) => policy.source(Source::HidStandard),
             _ => true, // Composite/Windows targets apply per-source fallback policy below.
@@ -60,6 +105,7 @@ impl Target {
         match self {
             Self::SteelSeries(t) => composite_sources(t, Source::SteelSeries),
             Self::Hidpp(t) => composite_sources(t, Source::LogitechHidpp),
+            Self::Keyboard(t) => composite_sources(t, keyboard_source(&t.device)),
             Self::Hid(_) => vec![Source::HidStandard],
             Self::Windows(d) => d.sources(),
             _ => vec![self.sample().source],
@@ -75,13 +121,12 @@ impl Target {
                 t.device.matches_interface(interfaces) || composite_hid_changed(t, interfaces)
             }
             Self::Hid(d) => d.matches_interface(interfaces),
-            Self::Mchose(d) | Self::Keyboard(d) => {
-                device::matches_interface_path(&d.path, interfaces)
+            Self::Mchose(d) => device::matches_interface_path(&d.path, interfaces),
+            Self::Keyboard(t) => {
+                device::matches_interface_path(&t.device.path, interfaces)
+                    || composite_hid_changed(t, interfaces)
             }
-            Self::Windows(d) => d
-                .standard_hid
-                .as_ref()
-                .is_some_and(|h| h.matches_interface(interfaces)),
+            Self::Windows(d) => windows_hid_changed(d, interfaces),
         }
     }
     pub(super) fn id(&self) -> String {
@@ -92,16 +137,51 @@ impl Target {
                 .as_ref()
                 .map_or_else(|| t.device.id.clone(), |p| p.id.clone()),
             Self::Hid(d) => d.id.clone(),
-            Self::Mchose(d) | Self::Keyboard(d) => mchose::id(d),
+            Self::Mchose(d) => mchose::id(d),
+            Self::Keyboard(t) => mchose::id(&t.device),
             Self::Windows(d) => d.id.clone(),
         }
     }
+    pub(super) fn kind(&self) -> Kind {
+        match self {
+            Self::SteelSeries(_) => Kind::Mouse,
+            Self::Hidpp(t) => t.windows.as_ref().map_or(t.device.kind, |p| p.kind),
+            Self::Hid(d) => d.kind,
+            Self::Mchose(_) => Kind::Mouse,
+            Self::Keyboard(_) => Kind::Keyboard,
+            Self::Windows(d) => d.kind,
+        }
+    }
+    pub(super) fn same_connection(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Windows(a), Self::Windows(b)) if !a.is_usb() && !b.is_usb() => {
+                a.id == b.id && a.connected_hint == b.connected_hint
+            }
+            _ => self == other,
+        }
+    }
+    pub(super) fn same_keyboard_interface(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Keyboard(a), Self::Keyboard(b)) if a.device == b.device)
+    }
+    pub(super) fn sample_for(&self, policy: &settings::ProviderPreferences) -> Sample {
+        let mut sample = self.sample();
+        if let Self::Keyboard(target) = self
+            && !policy.keyboard_device_enabled(&target.device)
+            && let Some(source) = composite_fallback_sources(target)
+                .into_iter()
+                .find(|source| policy.source(*source))
+        {
+            sample.source = source;
+        }
+        sample
+    }
     pub(super) fn sample(&self) -> Sample {
         Sample {
-            connection: if matches!(self, Self::Mchose(d) if mchose::profiles::mouse_wired(d)) {
-                Some(true)
-            } else {
-                None
+            connection: match self {
+                Self::Mchose(d) if mchose::profiles::mouse_wired(d) => Some(true),
+                Self::Keyboard(t) if mchose::profiles::g75_v2_wired(&t.device) => Some(true),
+                Self::Windows(d) if d.is_usb() => Some(true),
+                _ => None,
             },
             id: self.id(),
             name: match self {
@@ -112,7 +192,8 @@ impl Target {
                     .as_ref()
                     .map_or_else(|| t.device.name.clone(), |p| p.name.clone()),
                 Self::Hid(d) => d.name.clone(),
-                Self::Mchose(d) | Self::Keyboard(d) => d.product.clone(),
+                Self::Mchose(d) => d.product.clone(),
+                Self::Keyboard(t) => t.device.product.clone(),
                 Self::Windows(d) => d.name.clone(),
             },
             source: match self {
@@ -121,17 +202,11 @@ impl Target {
                 Self::Hid(_) => Source::HidStandard,
                 Self::Mchose(d) if mchose::profiles::mouse_wired(d) => Source::MchoseUsb,
                 Self::Mchose(_) => Source::Mchose,
+                Self::Windows(d) if !d.supports_windows_battery() => Source::HidStandard,
                 Self::Windows(_) => Source::Windows,
-                Self::Keyboard(_) => Source::MchoseKeyboard,
+                Self::Keyboard(t) => keyboard_source(&t.device),
             },
-            kind: match self {
-                Self::SteelSeries(_) => Kind::Mouse,
-                Self::Hidpp(t) => t.windows.as_ref().map_or(t.device.kind, |p| p.kind),
-                Self::Hid(d) => d.kind,
-                Self::Mchose(_) => Kind::Mouse,
-                Self::Keyboard(_) => Kind::Keyboard,
-                Self::Windows(d) => d.kind,
-            },
+            kind: self.kind(),
             at: settings::now(),
             clock: std::time::Instant::now(),
             session: 0,
@@ -173,27 +248,48 @@ impl Target {
                         Evidence::Strong(battery::key("container", c))
                     })
                 }
+                Self::Keyboard(t) if mchose::profiles::g75_v2_wired(&t.device) => t
+                    .device
+                    .container
+                    .as_ref()
+                    .map_or(Evidence::Unverified, |c| {
+                        Evidence::Strong(battery::key("container", c))
+                    }),
                 Self::Mchose(_) | Self::Keyboard(_) => Evidence::Route(self.id()),
                 Self::Windows(d) => d.container.as_ref().map_or(Evidence::Unverified, |c| {
                     Evidence::Strong(battery::key("container", c))
                 }),
             },
-            result: Err("正在查询电量…".into()),
+            result: Err(ReadError::pending()),
         }
     }
+}
+
+fn keyboard_source(device: &device::Device) -> Source {
+    if mchose::profiles::g75_v2_wired(device) {
+        Source::MchoseKeyboardUsb
+    } else {
+        Source::MchoseKeyboard
+    }
+}
+
+fn windows_hid_changed(peripheral: &system::Peripheral, interfaces: &[String]) -> bool {
+    peripheral.matches_usb_interface(interfaces)
+        || peripheral
+            .standard_hid
+            .as_ref()
+            .is_some_and(|h| h.matches_interface(interfaces))
 }
 
 fn composite_hid_changed<D>(target: &CompositeTarget<D>, interfaces: &[String]) -> bool {
     target
         .standard
-        .iter()
-        .chain(
-            target
-                .windows
-                .iter()
-                .filter_map(|p| p.standard_hid.as_ref()),
-        )
-        .any(|hid| hid.matches_interface(interfaces))
+        .as_ref()
+        .is_some_and(|h| h.matches_interface(interfaces))
+        || target
+            .windows
+            .as_ref()
+            .is_some_and(|p| windows_hid_changed(p, interfaces))
 }
 pub(super) fn discover_with(
     policy: &settings::ProviderPreferences,
@@ -202,7 +298,10 @@ pub(super) fn discover_with(
     let native_result = device::enumerate();
     let system_result = system::enumerate_with(watcher).or_else(|error| {
         if watcher.is_some() {
-            settings::log_error(&error);
+            crate::diagnostics::warn(
+                "device_watcher_fallback",
+                serde_json::json!({"error":error}),
+            );
             system::enumerate()
         } else {
             Err(error)
@@ -211,63 +310,117 @@ pub(super) fn discover_with(
     if let (Err(a), Err(b)) = (&native_result, &system_result) {
         return Err(format!("{a}；{b}"));
     }
-    let paired = system_result.as_ref().ok().cloned().unwrap_or_default();
+    let hid_topology = native_result
+        .as_ref()
+        .ok()
+        .map(|devices| hid_topology(devices));
     let hid = native_result.unwrap_or_default();
-    let native: Vec<_> = hid
-        .iter()
-        .filter(|d| policy.mouse_device_enabled(d))
-        .cloned()
+    let standard = if policy.source(Source::HidStandard) {
+        hid_standard::enumerate_from(&hid)?
+    } else {
+        Vec::new()
+    };
+    let mut targets = assemble_targets(
+        &hid,
+        system_result.unwrap_or_default(),
+        |read_windows, standard| system::enumerate_usb(&hid, read_windows, standard),
+        standard,
+        policy,
+    );
+    let catalog = prioritize_targets(&mut targets, policy);
+    Ok(Discovery {
+        targets,
+        catalog,
+        hid_topology,
+    })
+}
+
+pub(super) fn assemble_targets(
+    hid: &[device::Device],
+    mut peripherals: Vec<system::Peripheral>,
+    enumerate_usb: impl FnOnce(bool, &[hid_standard::Device]) -> Vec<system::Peripheral>,
+    standard: Vec<hid_standard::Device>,
+    policy: &settings::ProviderPreferences,
+) -> Vec<Target> {
+    let read_windows = policy.source(Source::Windows);
+    if read_windows || policy.source(Source::HidStandard) {
+        peripherals.extend(enumerate_usb(read_windows, &standard));
+    }
+    let mut targets = Vec::new();
+    let mut containers = Vec::new();
+    for d in hid.iter().filter(|d| policy.mouse_device_enabled(d)) {
+        containers.extend(d.container.as_deref());
+        targets.push(Target::Mchose(d.clone()));
+    }
+    let mut peripherals: Vec<_> = peripherals
+        .into_iter()
+        .filter(|d| {
+            d.container
+                .as_deref()
+                .is_none_or(|c| !containers.contains(&c))
+        })
         .collect();
-    let containers: Vec<_> = native
-        .iter()
-        .filter_map(|d| d.container.as_deref())
-        .collect();
-    let mut targets: Vec<_> = native.iter().cloned().map(Target::Mchose).collect();
-    targets.extend(
-        system_result
-            .unwrap_or_default()
+    // A shared, OS-reported container can have both USB and Bluetooth metadata.
+    // Prefer the present USB path and attach at most one qualified HID fallback.
+    peripherals.sort_by_key(|d| !d.is_usb());
+    let standard = if policy.source(Source::HidStandard) {
+        standard
             .into_iter()
+            .filter(|d| d.feature_readable())
             .filter(|d| {
                 d.container
                     .as_deref()
                     .is_none_or(|c| !containers.contains(&c))
             })
-            .map(Target::Windows),
-    );
-    if policy.source(Source::HidStandard) {
-        let existing: Vec<_> = native.iter().filter_map(|d| d.container.as_ref()).collect();
-        let standard = hid_standard::enumerate_from(&hid)?
-            .into_iter()
-            .filter(|d| d.feature_readable())
-            .filter(|d| d.container.as_ref().is_none_or(|c| !existing.contains(&c)))
             .map(|mut d| {
                 d.associated = d
                     .container
                     .as_ref()
-                    .is_some_and(|c| paired.iter().any(|p| p.container.as_ref() == Some(c)));
+                    .is_some_and(|c| peripherals.iter().any(|p| p.container.as_ref() == Some(c)));
                 if !d.associated {
                     d.id = battery::key("hid-route", &d.id);
                 }
                 d
             })
-            .collect();
-        attach_standard_hid(&mut targets, standard);
+            .collect()
+    } else {
+        Vec::new()
+    };
+    targets.extend(peripherals.into_iter().map(Target::Windows));
+    attach_standard_hid(&mut targets, standard);
+    // A live USB path takes precedence over paired Bluetooth metadata for the same
+    // peripheral. Keep the pairing eligible when USB is no longer present.
+    let usb_containers: std::collections::HashSet<_> = targets
+        .iter()
+        .filter_map(|target| match target {
+            Target::Windows(p) if p.is_usb() && !p.sources().is_empty() => p.container.clone(),
+            _ => None,
+        })
+        .collect();
+    targets.retain(|target| match target {
+        Target::Windows(p) if p.is_usb() => !p.sources().is_empty(),
+        Target::Windows(p) => p
+            .container
+            .as_ref()
+            .is_none_or(|c| !usb_containers.contains(c)),
+        _ => true,
+    });
+    for device in hid.iter().filter(|d| mchose::profiles::mchose_keyboard(d)) {
+        if !policy.keyboard_device_enabled(device)
+            && !keyboard_fallback_available(&targets, device.container.as_deref(), policy)
+        {
+            continue;
+        }
+        let target = attach_composite(&mut targets, device.clone(), device.container.clone());
+        targets.push(Target::Keyboard(Box::new(target)));
     }
-    targets.extend(
-        hid.iter()
-            .filter(|d| mchose::profiles::mchose_keyboard(d))
-            .filter(|d| policy.keyboard_device_enabled(d))
-            .cloned()
-            .map(Target::Keyboard),
-    );
     if policy.source(Source::LogitechHidpp) {
-        attach_hidpp(&mut targets, hidpp::enumerate_from(&hid));
+        attach_hidpp(&mut targets, hidpp::enumerate_from(hid));
     }
     if policy.source(Source::SteelSeries) {
-        attach_steelseries(&mut targets, hid.clone());
+        attach_steelseries(&mut targets, hid.to_vec());
     }
-    let catalog = prioritize_targets(&mut targets, policy);
-    Ok(Discovery { targets, catalog })
+    targets
 }
 
 // An OS-associated Feature reader is another source of the same actor, not
@@ -294,20 +447,42 @@ pub(super) fn attach_standard_hid(targets: &mut Vec<Target>, devices: Vec<hid_st
     }
 }
 fn composite_sources<D>(target: &CompositeTarget<D>, primary: Source) -> Vec<Source> {
-    let mut sources = vec![primary];
-    if let Some(p) = &target.windows {
-        sources.extend(p.sources());
-    }
+    std::iter::once(primary)
+        .chain(composite_fallback_sources(target))
+        .collect()
+}
+fn composite_fallback_sources<D>(target: &CompositeTarget<D>) -> Vec<Source> {
+    let mut sources = target
+        .windows
+        .as_ref()
+        .map_or_else(Vec::new, system::Peripheral::sources);
     if target.standard.is_some() {
         sources.push(Source::HidStandard);
     }
     sources
+}
+fn keyboard_fallback_available(
+    targets: &[Target],
+    container: Option<&str>,
+    policy: &settings::ProviderPreferences,
+) -> bool {
+    let Some(container) = container.filter(|c| system::peripheral_container(c)) else {
+        return false;
+    };
+    targets.iter().any(|target| {
+        matches!(target, Target::Windows(p) if p.container.as_deref() == Some(container)
+            && p.sources().iter().any(|s| policy.source(*s)))
+    }) || (policy.source(Source::HidStandard)
+        && targets.iter().filter(|target| {
+            matches!(target, Target::Hid(d) if d.container.as_deref() == Some(container))
+        }).count() == 1)
 }
 fn attach_composite<D>(
     targets: &mut Vec<Target>,
     device: D,
     container_id: Option<String>,
 ) -> CompositeTarget<D> {
+    let container_id = container_id.filter(|c| system::peripheral_container(c));
     let same_container =
         |container: &Option<String>| container_id.is_some() && *container == container_id;
     let windows = targets
@@ -356,11 +531,22 @@ pub(super) fn prioritize_targets(
     targets: &mut Vec<Target>,
     policy: &settings::ProviderPreferences,
 ) -> Vec<Candidate> {
-    targets.retain(|target| target.sources().iter().any(|source| policy.source(*source)));
+    let candidate_sources = |target: &Target| match target {
+        Target::Keyboard(t) if !policy.keyboard_device_enabled(&t.device) => {
+            composite_fallback_sources(t)
+        }
+        _ => target.sources(),
+    };
+    targets.retain(|target| {
+        candidate_sources(target)
+            .iter()
+            .any(|source| policy.source(*source))
+    });
     targets.sort_by_key(|t| {
         (
             match t {
                 Target::Mchose(d) if mchose::profiles::mouse_wired(d) => 0,
+                Target::Keyboard(t) if mchose::profiles::g75_v2_wired(&t.device) => 0,
                 Target::Mchose(_) => 1,
                 Target::Hidpp(_) | Target::Hid(_) | Target::SteelSeries(_) => 3,
                 Target::Keyboard(_) => 2,
@@ -388,7 +574,7 @@ pub(super) fn prioritize_targets(
                 id: sample.id,
                 name: sample.name.chars().take(48).collect(),
                 kind: sample.kind,
-                sources: t.sources(),
+                sources: candidate_sources(t),
                 scheduling: if index < battery::MAX_DEVICES {
                     "active"
                 } else {

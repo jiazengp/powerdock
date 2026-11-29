@@ -50,15 +50,25 @@ pub fn mouse_wired(device: &Device) -> bool {
     mouse_protocol(device).is_some_and(MouseProtocol::wired)
 }
 pub fn mchose_keyboard(d: &Device) -> bool {
-    d.vendor_id == 0x41e4
-        && [0x2001, 0x2004].contains(&d.product_id)
-        && d.usage_page == 0xff02
-        && d.usage == 2
-        && d.input_bytes == 20
-        && d.output_bytes == 20
+    g75_v2_wired(d)
+        || (d.vendor_id == 0x41e4
+            && [0x2001, 0x2004].contains(&d.product_id)
+            && d.usage_page == 0xff02
+            && d.usage == 2
+            && d.input_bytes == 20
+            && d.output_bytes == 20)
 }
 pub fn sinowealth_keyboard(d: &Device) -> bool {
-    mchose_keyboard(d) && d.product_id == 0x2004
+    d.product_id == 0x2004 && mchose_keyboard(d)
+}
+pub fn g75_v2_wired(d: &Device) -> bool {
+    d.vendor_id == 0x3837
+        && d.product_id == 0x3016
+        && d.usage_page == 0xff00
+        && d.usage == 1
+        && d.input_bytes == 8
+        && d.output_bytes == 0
+        && usize::from(d.feature_bytes) == super::g75_usb::REPORT_BYTES
 }
 
 #[cfg(test)]
@@ -75,6 +85,8 @@ mod tests {
             usage: 0x10,
             input_bytes: 65,
             output_bytes: 65,
+            feature_bytes: 0,
+            node: 0,
         }
     }
     #[test]
@@ -148,12 +160,30 @@ mod tests {
             usage: 2,
             input_bytes: 20,
             output_bytes: 20,
+            feature_bytes: 0,
+            node: 0,
         };
         assert!(sinowealth_keyboard(&d));
         d.product_id = 0x2203; // Wired uses a different Feature transport.
         assert!(!mchose_keyboard(&d));
         d.product_id = 0x2004;
         d.usage_page = 1;
+        assert!(!mchose_keyboard(&d));
+    }
+    #[test]
+    fn wired_g75_only_matches_its_battery_collection() {
+        let mut d = yjx(0x3016);
+        d.usage_page = 0xff00;
+        d.usage = 1;
+        d.input_bytes = 8;
+        d.output_bytes = 0;
+        d.feature_bytes = 520;
+        assert!(g75_v2_wired(&d));
+        assert!(crate::settings::ProviderPreferences::default().keyboard_device_enabled(&d));
+        d.feature_bytes = 6;
+        assert!(!mchose_keyboard(&d));
+        d.feature_bytes = 520;
+        d.product_id = 0x2021;
         assert!(!mchose_keyboard(&d));
     }
     #[test]
@@ -172,6 +202,8 @@ mod tests {
             usage: 2,
             input_bytes: 20,
             output_bytes: 20,
+            feature_bytes: 0,
+            node: 0,
         };
         let original = ProviderPreferences::default();
         assert!(!original.keyboard_device_enabled(&d));

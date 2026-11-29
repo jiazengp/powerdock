@@ -163,6 +163,7 @@ pub(super) fn supplement_info(
                 container,
                 kind,
                 connected_hint: connected,
+                usb: None,
                 nodes: Vec::new(),
                 classic: (!le).then_some(endpoint.clone()),
                 low_energy: le.then_some(endpoint),

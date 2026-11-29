@@ -1,5 +1,6 @@
 //! Per-transport connection handles, bounded reads and standard fallback.
 use super::*;
+use crate::battery::{Failure, ReadError};
 
 #[derive(Default)]
 pub struct Link {
@@ -67,12 +68,15 @@ impl LinkHandle {
 // Real ConnectionStatus values gate every path; AEP hints only affect discovery.
 pub(super) fn read_connected<T>(
     connected: [Option<bool>; 2],
-    mut read: impl FnMut(bool) -> Result<T, String>,
-) -> Result<T, String> {
+    mut read: impl FnMut(bool) -> Result<T, ReadError>,
+) -> Result<T, ReadError> {
     let mut error = if connected.contains(&Some(false)) {
-        "蓝牙外设未连接 · 系统电量可能是缓存".to_owned()
+        ReadError::new(Failure::Disconnected, "蓝牙外设未连接 · 系统电量可能是缓存")
     } else {
-        "Windows 有电量缓存，但无法确认外设当前连接".to_owned()
+        ReadError::new(
+            Failure::ReadFailed,
+            "Windows 有电量缓存，但无法确认外设当前连接",
+        )
     };
     for (index, status) in connected.into_iter().enumerate() {
         if status == Some(true) {
@@ -95,6 +99,7 @@ impl Peripheral {
             container: Some(container.into()),
             kind: Kind::Mouse,
             connected_hint,
+            usb: None,
             nodes: Vec::new(),
             classic: None,
             low_energy: None,
@@ -175,7 +180,10 @@ impl Peripheral {
         p
     }
     pub fn sources(&self) -> Vec<Source> {
-        let mut sources = vec![Source::Windows];
+        let mut sources = Vec::new();
+        if self.supports_windows_battery() {
+            sources.push(Source::Windows);
+        }
         if self.standard_hid.is_some() {
             sources.push(Source::HidStandard);
         }
@@ -195,13 +203,52 @@ impl Peripheral {
         generation: &AtomicU64,
         expected: u64,
         policy: &crate::settings::ProviderPreferences,
-    ) -> Result<Reading, String> {
+    ) -> Result<Reading, ReadError> {
         if generation.load(Ordering::Acquire) != expected {
-            return Err("设备会话已变更".into());
+            return Err(ReadError::new(Failure::Cancelled, "设备会话已变更"));
         }
         link.components.clear();
         link.observation = None;
         link.subscribed = false;
+        let result = if let Some(usb) = &self.usb {
+            self.read_usb(usb, connection, policy)
+        } else {
+            self.read_bluetooth(link, source, connection, generation, expected, policy)
+        };
+        self.finish_query(result, source, connection, policy, |hid| {
+            hid.query(generation, expected)
+        })
+    }
+
+    pub(super) fn finish_query(
+        &self,
+        result: Result<Reading, ReadError>,
+        source: &mut Source,
+        connection: &mut Option<bool>,
+        policy: &crate::settings::ProviderPreferences,
+        read_standard: impl FnOnce(&hid_standard::Device) -> Result<Reading, ReadError>,
+    ) -> Result<Reading, ReadError> {
+        if self.is_usb() && result.is_ok() {
+            *source = Source::Windows;
+        }
+        if !(self.is_usb() && *connection == Some(false))
+            && policy.source(Source::HidStandard)
+            && let Some(hid) = &self.standard_hid
+        {
+            return standard_hid_fallback(result, source, connection, || read_standard(hid));
+        }
+        result
+    }
+
+    fn read_bluetooth(
+        &self,
+        link: &mut Link,
+        source: &mut Source,
+        connection: &mut Option<bool>,
+        generation: &AtomicU64,
+        expected: u64,
+        policy: &crate::settings::ProviderPreferences,
+    ) -> Result<Reading, ReadError> {
         for (le, endpoint, handle) in [
             (false, &self.classic, &mut link.classic),
             (true, &self.low_energy, &mut link.low_energy),
@@ -254,9 +301,9 @@ impl Peripheral {
             None
         };
         let mut container_queried = false;
-        let result = read_connected(connected, |le| {
+        read_connected(connected, |le| {
             if generation.load(Ordering::Acquire) != expected {
-                return Err("设备会话已变更".into());
+                return Err(ReadError::new(Failure::Cancelled, "设备会话已变更"));
             }
             let mut protocol_error = None;
             if !le
@@ -324,9 +371,9 @@ impl Peripheral {
                 container_queried = true;
             }
             let Some(percent) = cached else {
-                return Err(
-                    protocol_error.unwrap_or_else(|| "已连接 · Windows 未提供可读取的电量".into())
-                );
+                return Err(protocol_error
+                    .map(ReadError::from)
+                    .unwrap_or_else(|| "已连接 · Windows 未提供可读取的电量".into()));
             };
             *source = Source::Windows;
             if let Some(meta) = metadata.as_ref().filter(|m| m.percent.is_some()) {
@@ -352,25 +399,17 @@ impl Peripheral {
                 power,
                 connected: true,
             })
-        });
-        if policy.source(Source::HidStandard)
-            && let Some(hid) = &self.standard_hid
-        {
-            return standard_hid_fallback(result, source, connection, || {
-                hid.query(generation, expected)
-            });
-        }
-        result
+        })
     }
 }
 // A container association is identity evidence, not a dependency on the other
 // transport's connection status. HID can independently answer when BT cannot.
 pub(super) fn standard_hid_fallback(
-    result: Result<Reading, String>,
+    result: Result<Reading, ReadError>,
     source: &mut Source,
     connection: &mut Option<bool>,
-    read: impl FnOnce() -> Result<Reading, String>,
-) -> Result<Reading, String> {
+    read: impl FnOnce() -> Result<Reading, ReadError>,
+) -> Result<Reading, ReadError> {
     if result.is_ok() && *source != Source::Windows {
         return result;
     }

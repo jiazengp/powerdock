@@ -119,7 +119,7 @@ impl App {
             .map(|d| {
                 let available = d.reading(now).and_then(Reading::percent).is_some();
                 let percent = d.last_known(now).and_then(Reading::percent);
-                let description = d.error.clone().unwrap_or_else(|| {
+                let description = d.error.as_ref().map(|error| error.message().to_owned()).unwrap_or_else(|| {
                     if self.demo {
                         "模拟数据 · 已连接".into()
                     } else {
@@ -156,7 +156,7 @@ impl App {
                     "status_observed_at": d.observed_at,
                     "measurement_at": null,
                     "source_cache": d.source == Source::Windows,
-                    "error_code":d.error.as_deref().map(monitor::Failure::from_error),
+                    "error_code":d.error.as_ref().and_then(ReadError::reported_code),
                     "reader": settings::Reader::for_source(d.source).map(|reader| reader.id()).unwrap_or(if d.source == Source::Preview { "preview" } else { "none" }),
                     "state": i18n::status(&description).chars().take(192).collect::<String>()
                 })

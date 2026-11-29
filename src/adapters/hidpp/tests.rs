@@ -14,6 +14,8 @@ pub(super) fn interface(container: &str, pid: u16, usage: u16) -> device::Device
         usage,
         input_bytes: bytes,
         output_bytes: bytes,
+        feature_bytes: 0,
+        node: 0,
     }
 }
 #[test]

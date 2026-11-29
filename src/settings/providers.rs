@@ -49,7 +49,7 @@ impl Reader {
             Source::XInput => Self::XInput,
             Source::Mchose => Self::MchoseHid,
             Source::MchoseUsb => Self::MchoseUsbHid,
-            Source::MchoseKeyboard => Self::MchoseKeyboardHid,
+            Source::MchoseKeyboard | Source::MchoseKeyboardUsb => Self::MchoseKeyboardHid,
             Source::Sennheiser => Self::SennheiserGaia,
             Source::BluetoothGatt => Self::BluetoothGatt,
             Source::Windows => Self::WindowsMetadata,
@@ -130,7 +130,9 @@ impl ProviderPreferences {
             Source::Mchose | Source::MchoseUsb => {
                 self.profile(Profile::MchoseA7) || self.profile(Profile::MchoseYjxExperimental)
             }
-            Source::MchoseKeyboard => self.profile(Profile::MchoseKeyboard),
+            Source::MchoseKeyboard | Source::MchoseKeyboardUsb => {
+                self.profile(Profile::MchoseKeyboard)
+            }
             Source::Sennheiser => self.profile(Profile::SennheiserMomentum4),
             _ => true,
         }

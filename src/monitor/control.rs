@@ -10,7 +10,7 @@ pub(super) struct Registration {
     pub(super) id: String,
     pub(super) session: u64,
     pub(super) epoch: std::sync::Weak<AtomicU64>,
-    pub(super) target: Target,
+    pub(super) target: Arc<Target>,
     pub(super) wake: SyncSender<()>,
 }
 pub(super) struct ControlState {
@@ -126,18 +126,24 @@ impl Gate {
         expected: u64,
         stopped: &AtomicBool,
         deadline: std::time::Instant,
-    ) -> Result<Permit<'_>, String> {
+    ) -> Result<Permit<'_>, ReadError> {
         let mut state = self
             .state
             .lock()
-            .map_err(|_| "budget_deferred: I/O budget unavailable")?;
+            .map_err(|_| ReadError::new(Failure::BudgetDeferred, "I/O budget unavailable"))?;
         loop {
             if stopped.load(Ordering::Acquire) || generation.load(Ordering::Acquire) != expected {
-                return Err("cancelled: I/O budget".into());
+                return Err(ReadError::new(
+                    Failure::Cancelled,
+                    "I/O budget wait cancelled",
+                ));
             }
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
-                return Err("budget_deferred: I/O capacity reached".into());
+                return Err(ReadError::new(
+                    Failure::BudgetDeferred,
+                    "I/O capacity reached",
+                ));
             }
             if state.0 < MAX_PARALLEL_QUERIES && !state.1.contains(key) {
                 state.0 += 1;
@@ -155,7 +161,7 @@ impl Gate {
             state = self
                 .changed
                 .wait_timeout(state, left.min(Duration::from_millis(50)))
-                .map_err(|_| "budget_deferred: I/O wait")?
+                .map_err(|_| ReadError::new(Failure::BudgetDeferred, "I/O wait failed"))?
                 .0;
         }
     }

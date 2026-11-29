@@ -1,4 +1,5 @@
 pub(crate) mod a7;
+mod g75_usb;
 pub(crate) mod keyboard;
 pub(crate) mod profiles;
 mod reader;

@@ -110,12 +110,6 @@ pub(crate) fn inspect(native: &device::Device) -> Result<Option<Device>, String>
     if fields.is_empty() {
         return Ok(None);
     }
-    let kind = match (metadata.caps.UsagePage, metadata.caps.Usage) {
-        (1, 2) => Kind::Mouse,
-        (1, 6 | 7) => Kind::Keyboard,
-        (1, 4 | 5 | 8) => Kind::Gamepad,
-        _ => Kind::Other,
-    };
     Ok(Some(Device {
         id: battery::key("hid-standard", &String::from_utf16_lossy(&native.path)),
         name: if native.product.is_empty() {
@@ -125,7 +119,7 @@ pub(crate) fn inspect(native: &device::Device) -> Result<Option<Device>, String>
         },
         associated: false,
         container: native.container.clone(),
-        kind,
+        kind: native.kind(),
         path: native.path.clone(),
         fields,
     }))
@@ -135,5 +129,18 @@ pub fn enumerate_from(interfaces: &[device::Device]) -> Result<Vec<Device>, Stri
     Ok(interfaces
         .iter()
         .filter_map(|native| inspect(native).ok().flatten())
+        .map(|mut battery| {
+            if battery.kind == Kind::Other
+                && let Some(container) = battery.container.as_deref()
+                && crate::adapters::system::peripheral_container(container)
+            {
+                battery.kind = device::common_kind(
+                    interfaces
+                        .iter()
+                        .filter(|d| d.container.as_deref() == Some(container)),
+                );
+            }
+            battery
+        })
         .collect())
 }

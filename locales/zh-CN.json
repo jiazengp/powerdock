@@ -148,7 +148,7 @@
   "Status036": "外设连接已变更",
   "Status037": "电量读数已过期，请刷新",
   "Status038": "没有可比较的有效电量：未知、离线和过期读数已排除",
-  "Status039": "未找到受支持的外设：当前支持 A7 V3 Pro 和 Windows 已提供电量的蓝牙外设",
+  "Status039": "未找到可读取电量的外设",
   "Status040": "外设电量",
   "Status041": "外设电量不足",
   "Status042": "外设电量提醒",
@@ -286,5 +286,18 @@
   "Status131": "YJX 返回未知电量",
   "Status132": "拒绝通过旧探测入口调用实验协议",
   "BudgetDeferredCount": "%{count} 个候选等待读取预算",
-  "StatusSteelseriesSource": "SteelSeries 电量 · 实验"
+  "StatusSteelseriesSource": "SteelSeries 电量 · 实验",
+  "StatusKeyboardUsbSource": "键盘 · USB 直读",
+  "StatusHidFeatureAccessDenied": "HID Feature 集合访问被拒绝",
+  "StatusHidFeatureBusy": "HID Feature 集合被独占",
+  "StatusHidFeatureDisconnected": "HID Feature 集合已断开",
+  "StatusHidFeatureUnavailable": "HID WinRT Feature 接口不可用、集合受限或读取失败",
+  "StatusHidFeatureIdMismatch": "HID Feature 报告 ID 不匹配",
+  "StatusHidFeatureDataUnavailable": "HID Feature 数据不可用",
+  "StatusHidFeatureInvalidLength": "HID Feature 报告长度无效",
+  "StatusHidFeatureUnreadableBuffer": "HID Feature 缓冲不可读",
+  "StatusHidFeatureTruncated": "HID Feature 报告截断",
+  "StatusHidSessionChanged": "HID 设备会话已变更",
+  "StatusHidQueryTimeout": "HID 电量查询超时",
+  "StatusBatteryRequestSendFailed": "发送电量请求失败"
 }

@@ -13,6 +13,7 @@ fn yjx_cancel_and_deadline_precede_native_submission() {
     )
     .unwrap_err();
     assert_eq!(error, "设备会话已变更");
+    assert_eq!(native_read_error(error).code(), Failure::Cancelled);
     let error = query_yjx_packet(
         &no_device,
         yjx::Command::Battery,
@@ -35,6 +36,8 @@ fn a7_accepts_its_known_transports_but_rejects_unrelated_collections() {
         usage: 1,
         input_bytes: 64,
         output_bytes: 64,
+        feature_bytes: 0,
+        node: 0,
     };
     for pid in [0x4031, 0x1014, 0x1018] {
         device.product_id = pid;

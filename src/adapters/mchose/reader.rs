@@ -1,7 +1,7 @@
-use super::{a7, keyboard, profiles, yjx};
+use super::{a7, g75_usb, keyboard, profiles, yjx};
 use crate::{
     adapters::device::{Device, Handle, QUERY_TIMEOUT, Reply},
-    battery::{Kind, Power, Reading, Value},
+    battery::{Failure, Kind, Power, ReadError, Reading, Value},
 };
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -11,9 +11,11 @@ use std::{
 #[cfg(test)]
 mod tests;
 
+const SESSION_CHANGED: &str = "设备会话已变更";
+
 fn check_epoch(generation: &AtomicU64, expected: u64) -> Result<(), String> {
     if generation.load(Ordering::Acquire) != expected {
-        return Err("设备会话已变更".into());
+        return Err(SESSION_CHANGED.into());
     }
     Ok(())
 }
@@ -28,6 +30,15 @@ fn check_transaction(
         return Err(QUERY_TIMEOUT.into());
     }
     Ok(())
+}
+
+fn native_read_error(message: String) -> ReadError {
+    match message.as_str() {
+        a7::BUSY => ReadError::new(Failure::Busy, message),
+        QUERY_TIMEOUT => ReadError::new(Failure::Timeout, message),
+        SESSION_CHANGED => ReadError::new(Failure::Cancelled, message),
+        _ => message.into(),
+    }
 }
 
 pub fn query(
@@ -58,16 +69,19 @@ impl Session {
         Ok(Self { handle, protocol })
     }
 
-    pub fn query(&self, generation: &AtomicU64, expected: u64) -> Result<Reading, String> {
+    pub fn query(&self, generation: &AtomicU64, expected: u64) -> Result<Reading, ReadError> {
         if let profiles::MouseProtocol::Yjx { wired } = self.protocol {
             check_epoch(generation, expected)?;
             self.handle.flush("清理过期鼠标状态失败")?;
             let deadline = Instant::now() + Duration::from_millis(1500);
             return yjx::read(wired, |command| {
                 query_yjx_packet(&self.handle, command, generation, expected, deadline)
-            });
+            })
+            .map_err(native_read_error);
         }
-        self.query_a7(generation, expected, false).map(Into::into)
+        self.query_a7(generation, expected, false)
+            .map(Into::into)
+            .map_err(native_read_error)
     }
 
     fn query_a7(
@@ -174,9 +188,12 @@ pub fn query_keyboard(
     device: &Device,
     generation: &AtomicU64,
     expected: u64,
-) -> Result<Reading, String> {
+) -> Result<Reading, ReadError> {
     if !profiles::mchose_keyboard(device) {
-        return Err("键盘接口未经验证".into());
+        return Err(ReadError::new(Failure::Unsupported, "键盘接口未经验证"));
+    }
+    if profiles::g75_v2_wired(device) {
+        return g75_usb::query(device, generation, expected);
     }
     let handle = Handle::open_status(device, "无法访问键盘电量接口")?;
     handle.flush("清理键盘状态队列失败")?;
@@ -187,7 +204,8 @@ pub fn query_keyboard(
         &[true, false, true]
     };
     for &vendor in layouts {
-        check_epoch(generation, expected)?;
+        check_epoch(generation, expected)
+            .map_err(|error| ReadError::new(Failure::Cancelled, error))?;
         let attempt_deadline = deadline.min(Instant::now() + Duration::from_millis(400));
         let check = || check_transaction(generation, expected, attempt_deadline);
         let packet = if vendor {
@@ -201,17 +219,20 @@ pub fn query_keyboard(
             packet.to_vec(),
             attempt_deadline,
             check,
-        )?;
+        )
+        .map_err(native_read_error)?;
         loop {
             let bytes = match reply.next_frame() {
                 Ok(bytes) => bytes,
                 Err(error) if error == QUERY_TIMEOUT => break,
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             };
             if bytes.is_empty() {
-                return Err("键盘状态接口已关闭".into());
+                return Err(ReadError::new(Failure::Disconnected, "键盘状态接口已关闭"));
             }
-            if let Some(status) = keyboard::parse(bytes).map_err(str::to_owned)? {
+            if let Some(status) = keyboard::parse(bytes)
+                .map_err(|error| ReadError::new(Failure::InvalidReply, error))?
+            {
                 return Ok(Reading {
                     value: Value::reported(status.percent),
                     kind: Kind::Keyboard,
@@ -224,5 +245,5 @@ pub fn query_keyboard(
             break;
         }
     }
-    Err(keyboard::WAITING.into())
+    Err(ReadError::new(Failure::SleepSuspected, keyboard::WAITING))
 }

@@ -14,7 +14,7 @@ impl Drop for Apartment {
 }
 
 #[cfg(test)]
-type Script = Box<dyn FnMut(&mut Sample, &AtomicU64, u64) -> Result<battery::Reading, String>>;
+type Script = Box<dyn FnMut(&mut Sample, &AtomicU64, u64) -> Result<battery::Reading, ReadError>>;
 
 // Field order releases device sessions/subscriptions before the COM apartment.
 pub(super) struct Reader {
@@ -41,7 +41,8 @@ impl Reader {
     }
     #[cfg(test)]
     pub(super) fn scripted(
-        script: impl FnMut(&mut Sample, &AtomicU64, u64) -> Result<battery::Reading, String> + 'static,
+        script: impl FnMut(&mut Sample, &AtomicU64, u64) -> Result<battery::Reading, ReadError>
+        + 'static,
     ) -> Self {
         Self {
             session: None,
@@ -68,9 +69,9 @@ impl Reader {
         epoch: &AtomicU64,
         expected: u64,
         policy: &settings::ProviderPreferences,
-    ) -> Result<battery::Reading, String> {
+    ) -> Result<battery::Reading, ReadError> {
         if !target.direct_reader_enabled(policy) {
-            return Err("电量读取器已关闭".into());
+            return Err(ReadError::new(Failure::Unsupported, "电量读取器已关闭"));
         }
         #[cfg(test)]
         if let Some(script) = &mut self.script {
@@ -92,7 +93,14 @@ impl Reader {
                     sample.source = Source::SteelSeries;
                     self.link = system::Link::default();
                 }
-                self.fallback(result, t, sample, epoch, expected, policy)
+                self.fallback(
+                    result.map_err(ReadError::from),
+                    t,
+                    sample,
+                    epoch,
+                    expected,
+                    policy,
+                )
             }
             Target::Hidpp(t) => {
                 if let Some(identity) = &self.hidpp_identity {
@@ -132,7 +140,14 @@ impl Reader {
                         observation.reading
                     });
                 }
-                self.fallback(result, t, sample, epoch, expected, policy)
+                self.fallback(
+                    result.map_err(ReadError::from),
+                    t,
+                    sample,
+                    epoch,
+                    expected,
+                    policy,
+                )
             }
             Target::Mchose(d) => (|| {
                 if self.session.is_none() {
@@ -143,7 +158,37 @@ impl Reader {
                     .ok_or("设备会话不可用")?
                     .query(epoch, expected)
             })(),
-            Target::Keyboard(d) => mchose::query_keyboard(d, epoch, expected),
+            Target::Keyboard(t) => {
+                let primary_enabled = policy.keyboard_device_enabled(&t.device);
+                let result = if primary_enabled {
+                    mchose::query_keyboard(&t.device, epoch, expected)
+                } else {
+                    Err(ReadError::new(Failure::Unsupported, "电量读取器已关闭"))
+                };
+                if result.is_ok() {
+                    self.link = system::Link::default();
+                    return result;
+                }
+                if result
+                    .as_ref()
+                    .is_err_and(|error| error.code() == Failure::Cancelled)
+                {
+                    return result;
+                }
+                let primary_error = result.as_ref().err().filter(|_| primary_enabled).cloned();
+                let observation = (sample.source, sample.connection);
+                let fallback = self.fallback(result, t, sample, epoch, expected, policy);
+                if fallback
+                    .as_ref()
+                    .is_err_and(|error| error.code() != Failure::Cancelled)
+                    && let Some(error) = primary_error
+                {
+                    // The primary transport's result still determines its reconnect timing.
+                    (sample.source, sample.connection) = observation;
+                    return Err(error);
+                }
+                fallback
+            }
             Target::Hid(d) => d.query(epoch, expected),
             Target::Windows(d) => {
                 if self.apartment.0 {
@@ -163,13 +208,13 @@ impl Reader {
     }
     fn fallback<D>(
         &mut self,
-        mut result: Result<battery::Reading, String>,
+        mut result: Result<battery::Reading, ReadError>,
         target: &super::discovery::CompositeTarget<D>,
         sample: &mut Sample,
         epoch: &AtomicU64,
         expected: u64,
         policy: &settings::ProviderPreferences,
-    ) -> Result<battery::Reading, String> {
+    ) -> Result<battery::Reading, ReadError> {
         if result.is_err()
             && let Some(p) = &target.windows
             && self.apartment.0

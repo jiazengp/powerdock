@@ -87,6 +87,32 @@ mod tests {
 
     use super::*;
     #[test]
+    fn hid_feature_errors_use_the_english_status_catalog() {
+        for (message, expected) in [
+            (
+                "HID Feature 集合被独占",
+                "The HID feature collection is busy.",
+            ),
+            (
+                "HID Feature 集合访问被拒绝",
+                "Access to the HID feature collection was denied.",
+            ),
+            (
+                "HID Feature 集合已断开",
+                "The HID feature collection disconnected.",
+            ),
+            (
+                "HID WinRT Feature 接口不可用、集合受限或读取失败",
+                "The Windows HID feature interface could not be read.",
+            ),
+        ] {
+            let key = status_key(message)
+                .unwrap_or_else(|| panic!("Missing status translation for {message}"));
+            assert_eq!(rust_i18n::t!(key, locale = "en-US"), expected);
+        }
+    }
+
+    #[test]
     fn shared_catalog_keys_and_placeholders_match() {
         let zh: serde_json::Value =
             serde_json::from_str(include_str!("../locales/zh-CN.json")).unwrap();

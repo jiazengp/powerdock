@@ -6,25 +6,21 @@
 //! cancelled native OVERLAPPED cannot safely be freed before driver completion.
 mod discovery;
 mod field;
+use super::device::feature::{OpenDevice, check_session};
 use discovery::Metadata;
 pub use discovery::enumerate_from;
 pub(crate) use discovery::inspect;
 use field::{Field, ReportType};
 
-use crate::battery::{self, Kind, Level, Power, Reading, Value};
+use crate::battery::{self, Failure, Kind, Level, Power, ReadError, Reading, Value};
 use std::{
     fmt,
     mem::zeroed,
     ptr::{null, null_mut},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::AtomicU64,
     time::{Duration, Instant},
 };
-use windows::{
-    Devices::HumanInterfaceDevice::HidDevice,
-    Storage::{FileAccessMode, Streams::DataReader},
-    core::{HSTRING, RuntimeType},
-};
-use windows_future::IAsyncOperation;
+use windows::Storage::FileAccessMode;
 use windows_sys::Win32::{Devices::HumanInterfaceDevice::*, Foundation::*, Storage::FileSystem::*};
 
 const PAGE: u16 = 0x06;
@@ -56,45 +52,6 @@ impl fmt::Debug for Device {
     }
 }
 
-struct OpenDevice(HidDevice);
-impl Drop for OpenDevice {
-    fn drop(&mut self) {
-        let _ = self.0.Close();
-    }
-}
-fn check_session(generation: &AtomicU64, expected: u64, deadline: Instant) -> Result<(), String> {
-    if generation.load(Ordering::Acquire) != expected {
-        Err("cancelled: HID 设备会话已变更".into())
-    } else if Instant::now() >= deadline {
-        Err("timeout: HID 电量查询超时".into())
-    } else {
-        Ok(())
-    }
-}
-fn async_error(code: Option<i32>) -> String {
-    match code.map(|code| code as u32) {
-        Some(0x80070005) => "access_denied: HID Feature 集合访问被拒绝",
-        Some(0x80070020) => "busy: HID Feature 集合被独占",
-        Some(0x8007048f | 0x80070002) => "disconnected: HID Feature 集合已断开",
-        _ => "unsupported: HID WinRT Feature 接口不可用、集合受限或读取失败",
-    }
-    .into()
-}
-fn wait<T: RuntimeType>(
-    operation: windows::core::Result<IAsyncOperation<T>>,
-    deadline: Instant,
-    generation: &AtomicU64,
-    expected: u64,
-) -> Result<T, String> {
-    let operation = operation.map_err(|error| async_error(Some(error.code().0)))?;
-    // Keep the operation's HRESULT: the shared waiter intentionally emits only
-    // generic transport text, which cannot distinguish denied access from loss.
-    crate::winrt::wait(Ok(operation.clone()), deadline, generation, expected).map_err(|_| {
-        check_session(generation, expected, deadline)
-            .err()
-            .unwrap_or_else(|| async_error(operation.ErrorCode().ok().map(|code| code.0)))
-    })
-}
 impl Device {
     pub(crate) fn matches_interface(&self, changed: &[String]) -> bool {
         super::device::matches_interface_path(&self.path, changed)
@@ -137,7 +94,7 @@ impl Device {
             .count()
             == 1
     }
-    pub fn query(&self, generation: &AtomicU64, expected: u64) -> Result<Reading, String> {
+    pub fn query(&self, generation: &AtomicU64, expected: u64) -> Result<Reading, ReadError> {
         let deadline = Instant::now() + Duration::from_secs(2);
         check_session(generation, expected, deadline)?;
         let features: Vec<_> = self
@@ -148,58 +105,44 @@ impl Device {
         // Multiple Battery Strength fields may describe different batteries.
         // Leave component identity to a future reader rather than collapse them.
         if features.len() != 1 {
-            return Err(if features.is_empty() {
-                "unsupported: HID 电量仅在 Input 报告中，未捕获标准输入"
-            } else {
-                "unsupported: HID 多电池字段尚无可靠组件映射"
-            }
-            .into());
+            return Err(ReadError::new(
+                Failure::Unsupported,
+                if features.is_empty() {
+                    "HID 电量仅在 Input 报告中"
+                } else {
+                    "HID 多电池字段尚无可靠组件映射"
+                },
+            ));
         }
         let field = features[0];
         let metadata = Metadata::open(&self.path)?;
         if metadata.fields()? != self.fields {
-            return Err("cancelled: HID 描述符已变化，等待重新发现".into());
+            return Err(ReadError::new(
+                Failure::Cancelled,
+                "HID 描述符已变化，等待重新发现",
+            ));
         }
-        let end = self
-            .path
-            .iter()
-            .position(|c| *c == 0)
-            .unwrap_or(self.path.len());
-        let path = HSTRING::from_wide(&self.path[..end]);
-        // WinRT owns each asynchronous report buffer, including after Cancel or
-        // a late result. Never substitute native stack-backed OVERLAPPED I/O.
-        let opened = wait(
-            HidDevice::FromIdAsync(&path, FileAccessMode::Read),
+        let device = OpenDevice::open(
+            &self.path,
+            FileAccessMode::Read,
             deadline,
             generation,
             expected,
         )?;
-        let device = OpenDevice(opened);
-        check_session(generation, expected, deadline)?;
-        let report = wait(
-            device
-                .0
-                .GetFeatureReportByIdAsync(u16::from(field.report_id)),
-            deadline,
-            generation,
-            expected,
-        )?;
-        check_session(generation, expected, deadline)?;
-        if report.Id().ok() != Some(u16::from(field.report_id)) {
-            return Err("invalid_reply: HID Feature 报告 ID 不匹配".into());
-        }
-        let buffer = report
-            .Data()
-            .map_err(|_| "invalid_reply: HID Feature 数据不可用")?;
-        if buffer.Length().ok() != Some(u32::from(field.report_bytes)) {
-            return Err("invalid_reply: HID Feature 报告长度无效".into());
-        }
-        let reader =
-            DataReader::FromBuffer(&buffer).map_err(|_| "invalid_reply: HID Feature 缓冲不可读")?;
         let mut bytes = vec![0; usize::from(field.report_bytes)];
-        reader
-            .ReadBytes(&mut bytes)
-            .map_err(|_| "invalid_reply: HID Feature 报告截断")?;
+        let length = device.read(
+            u16::from(field.report_id),
+            &mut bytes,
+            deadline,
+            generation,
+            expected,
+        )?;
+        if length != bytes.len() {
+            return Err(ReadError::from_status(
+                Failure::InvalidReply,
+                "StatusHidFeatureInvalidLength",
+            ));
+        }
         let value = field.decode(metadata.preparsed, &bytes)?;
         check_session(generation, expected, deadline)?;
         Ok(Reading::new(value, self.kind, Power::Unknown))

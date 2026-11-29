@@ -177,24 +177,18 @@ fn input_only_and_multiple_feature_devices_never_open_a_transport() {
     };
     let generation = AtomicU64::new(1);
     assert!(!device.feature_readable());
-    assert!(
-        device
-            .query(&generation, 1)
-            .unwrap_err()
-            .starts_with("unsupported:")
+    assert_eq!(
+        device.query(&generation, 1).unwrap_err().code(),
+        Failure::Unsupported
     );
     device.fields = vec![field(0, 100, 8, false), field(0, 3, 2, false)];
-    assert!(
-        device
-            .query(&generation, 1)
-            .unwrap_err()
-            .starts_with("unsupported:")
+    assert_eq!(
+        device.query(&generation, 1).unwrap_err().code(),
+        Failure::Unsupported
     );
-    assert!(
-        device
-            .query(&generation, 0)
-            .unwrap_err()
-            .starts_with("cancelled:")
+    assert_eq!(
+        device.query(&generation, 0).unwrap_err().code(),
+        Failure::Cancelled
     );
 }
 #[test]
@@ -209,18 +203,4 @@ fn debug_never_exposes_device_paths() {
         fields: vec![],
     };
     assert!(!format!("{device:?}").contains("private-hardware-address"));
-}
-
-#[test]
-fn transport_errors_do_not_mislabel_every_failure_as_access_denied() {
-    for (code, prefix) in [
-        (Some(0x80070005u32 as i32), "access_denied:"),
-        (Some(0x80070020u32 as i32), "busy:"),
-        (Some(0x8007048fu32 as i32), "disconnected:"),
-        (Some(0x80070002u32 as i32), "disconnected:"),
-        (Some(0), "unsupported:"),
-        (None, "unsupported:"),
-    ] {
-        assert!(async_error(code).starts_with(prefix));
-    }
 }

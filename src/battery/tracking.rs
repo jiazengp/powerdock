@@ -10,7 +10,7 @@ pub struct Tracked {
     pub connection: Option<bool>,
     pub observed_at: u64,
     pub last: Option<(Reading, u64)>,
-    pub error: Option<String>,
+    pub error: Option<ReadError>,
     pub clock: Instant,
     pub value_clock: Instant,
     pub received_at: Option<u64>,

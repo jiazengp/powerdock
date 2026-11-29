@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn pending_device_snapshot_has_no_failure_code() {
+    let mut app = app();
+    app.devices.truncate(1);
+    app.devices[0].error = Some(ReadError::pending());
+    let snapshot = app.state_snapshot(true);
+    assert!(
+        snapshot["devices"][0]
+            .get("error_code")
+            .is_some_and(serde_json::Value::is_null)
+    );
+}
+
+#[test]
 fn preview_rejects_every_mutation_without_config_changes_or_hardware_work() {
     use agent::Operation;
     let mut app = app();
@@ -405,7 +418,7 @@ pub(super) fn capacity_devices(app: &App, limit: usize) -> Vec<Tracked> {
             let mut d = base.clone();
             d.id = format!("device-{:057}", i);
             d.name = "键\0".repeat(24);
-            d.error = Some("测\0".repeat(96));
+            d.error = Some("测\0".repeat(96).into());
             d.components = (0..4)
                 .map(|component| battery::Component {
                     id: format!("component-{component}"),
