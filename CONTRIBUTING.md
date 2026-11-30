@@ -62,6 +62,7 @@ pwsh -NoProfile -File scripts/build.ps1
 
 - 设置默认保存在 `%LOCALAPPDATA%\PowerDock\settings.json`，日志在同目录的 `logs` 文件夹。
 - 登录时启动使用当前用户的 `PowerDock` 启动项。Windows 通知使用开始菜单里的 `PowerDock.lnk`。
+- 关闭 **跟随 Windows 系统代理** 后，检查和下载更新改用进程的代理环境变量（如 `HTTPS_PROXY`），未配置时直连。
 
 ## 检查与 CI
 
