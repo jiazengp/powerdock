@@ -69,15 +69,20 @@ impl Session {
         Ok(Self { handle, protocol })
     }
 
-    pub fn query(&self, generation: &AtomicU64, expected: u64) -> Result<Reading, ReadError> {
+    pub fn query(
+        &self,
+        connection: &mut Option<bool>,
+        generation: &AtomicU64,
+        expected: u64,
+    ) -> Result<Reading, ReadError> {
         if let profiles::MouseProtocol::Yjx { wired } = self.protocol {
             check_epoch(generation, expected)?;
             self.handle.flush("清理过期鼠标状态失败")?;
             let deadline = Instant::now() + Duration::from_millis(1500);
-            return yjx::read(wired, |command| {
+            return yjx::read(wired, connection, |command| {
                 query_yjx_packet(&self.handle, command, generation, expected, deadline)
-            })
-            .map_err(native_read_error);
+                    .map_err(native_read_error)
+            });
         }
         self.query_a7(generation, expected, false)
             .map(Into::into)

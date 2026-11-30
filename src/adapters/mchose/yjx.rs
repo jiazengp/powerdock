@@ -1,6 +1,6 @@
 //! Minimal read-only YJX battery exchange, checked against pinned OpenMHub MIT.
 //! Native Windows reports include the zero report ID before the 64-byte payload.
-use crate::battery::{Kind, Power, Reading, Value};
+use crate::battery::{Failure, Kind, Power, ReadError, Reading, Value};
 pub const REPORT_BYTES: usize = 65;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -40,14 +40,21 @@ pub fn matches_reply(frame: &[u8], command: Command) -> Result<bool, String> {
 }
 pub fn read(
     wired: bool,
-    mut query: impl FnMut(Command) -> Result<Vec<u8>, String>,
-) -> Result<Reading, String> {
+    connection: &mut Option<bool>,
+    mut query: impl FnMut(Command) -> Result<Vec<u8>, ReadError>,
+) -> Result<Reading, ReadError> {
     if !wired {
         let frame = query(Command::Status)?;
         let status = payload(&frame, Command::Status)?.ok_or("YJX 接收器状态应答不符")?;
         match status[8] {
             0 => {}
-            1 => return Err("鼠标未连接 · 接收器在线不代表外设在线".into()),
+            1 => {
+                *connection = Some(false);
+                return Err(ReadError::new(
+                    Failure::Disconnected,
+                    "鼠标未连接 · 接收器在线不代表外设在线",
+                ));
+            }
             _ => return Err("YJX 返回未知连接状态".into()),
         }
     }
@@ -88,22 +95,27 @@ mod tests {
     }
     #[test]
     fn offline_and_unknown_receiver_never_request_battery() {
-        for state in [1, 2, 255] {
+        for (state, expected, connected) in [
+            (1, Failure::Disconnected, Some(false)),
+            (2, Failure::ReadFailed, None),
+            (255, Failure::ReadFailed, None),
+        ] {
             let mut commands = Vec::new();
-            assert!(
-                read(false, |c| {
-                    commands.push(c);
-                    Ok(reply(c, state))
-                })
-                .is_err()
-            );
+            let mut connection = None;
+            let error = read(false, &mut connection, |c| {
+                commands.push(c);
+                Ok(reply(c, state))
+            })
+            .unwrap_err();
+            assert_eq!(error.code(), expected);
+            assert_eq!(connection, connected);
             assert_eq!(commands, vec![Command::Status]);
         }
     }
     #[test]
     fn rf_sequence_wired_sequence_and_zero_unknown() {
         let mut commands = Vec::new();
-        let r = read(false, |c| {
+        let r = read(false, &mut None, |c| {
             commands.push(c);
             Ok(reply(c, if c == Command::Status { 0 } else { 60 }))
         })
@@ -113,7 +125,7 @@ mod tests {
         assert_eq!(r.power, Power::Unknown);
         let mut commands = Vec::new();
         assert_eq!(
-            read(true, |c| {
+            read(true, &mut None, |c| {
                 commands.push(c);
                 Ok(reply(c, 0))
             })
@@ -123,8 +135,15 @@ mod tests {
         );
         assert_eq!(commands, vec![Command::Battery]);
         for v in [101, 255] {
-            assert!(read(true, |c| Ok(reply(c, v))).is_err());
+            assert!(read(true, &mut None, |c| Ok(reply(c, v))).is_err());
         }
-        assert!(read(false, |_| Err("timeout".into())).is_err());
+        let mut connection = None;
+        assert_eq!(
+            read(false, &mut connection, |_| Err("timeout".into()))
+                .unwrap_err()
+                .code(),
+            Failure::Timeout
+        );
+        assert_eq!(connection, None);
     }
 }

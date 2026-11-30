@@ -61,47 +61,54 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid Margin="24,0,24,24" Grid.Row="1">
-            <ScrollViewer x:Name="BatteryPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Spacing="16" Margin="0,0,12,0">
-                    <Grid ColumnSpacing="4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="4">
-                            <TextBlock Tag="loc:Overview" Text="Devices" Style="{ThemeResource SubtitleTextBlockStyle}" />
-                            <TextBlock Tag="loc:Discovering" x:Name="FleetSummary" Text="Discovering devices…" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+            <Grid x:Name="BatteryPage">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <InfoBar x:Name="DeviceTypeFeedback" IsOpen="False" IsClosable="True" Margin="0,0,12,0" />
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="16" Margin="0,0,12,0">
+                        <Grid ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="4">
+                                <TextBlock Tag="loc:Overview" Text="Devices" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                                <TextBlock Tag="loc:Discovering" x:Name="FleetSummary" Text="Discovering devices…" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Tag="loc:Refresh" x:Name="RefreshButton" Grid.Column="1" Style="{StaticResource HeaderIconButtonStyle}" VerticalAlignment="Top" Click="RefreshClick" AutomationProperties.Name="刷新所有设备" ToolTipService.ToolTip="刷新所有设备">
+                                <FontIcon Glyph="&#xE72C;" FontSize="16" Width="20" Height="20" IsTextScaleFactorEnabled="False" />
+                            </Button>
+                            <Button Tag="loc:Sort" x:Name="SortButton" Grid.Column="2" Style="{StaticResource HeaderIconButtonStyle}" VerticalAlignment="Top" AutomationProperties.Name="列表排序" ToolTipService.ToolTip="列表排序">
+                                <FontIcon Glyph="&#xE8CB;" FontSize="16" Width="20" Height="20" IsTextScaleFactorEnabled="False" />
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <RadioMenuFlyoutItem x:Name="SortBattery" Text="按电量" GroupName="DeviceSortKey" Tag="600" Click="SortClick" />
+                                        <RadioMenuFlyoutItem x:Name="SortType" Text="按设备类型" GroupName="DeviceSortKey" Tag="601" Click="SortClick" />
+                                        <RadioMenuFlyoutItem x:Name="SortCharging" Text="按充电状态" GroupName="DeviceSortKey" Tag="602" Click="SortClick" />
+                                        <MenuFlyoutSeparator />
+                                        <RadioMenuFlyoutItem x:Name="SortAscending" Text="升序" GroupName="DeviceSortOrder" Tag="610" Click="SortClick" />
+                                        <RadioMenuFlyoutItem x:Name="SortDescending" Text="降序" GroupName="DeviceSortOrder" Tag="611" Click="SortClick" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button Tag="loc:Settings" x:Name="SettingsButton" Grid.Column="3" Style="{StaticResource HeaderIconButtonStyle}" VerticalAlignment="Top" Click="SettingsClick">
+                                <FontIcon Glyph="&#xE713;" FontSize="16" Width="20" Height="20" IsTextScaleFactorEnabled="False" />
+                            </Button>
+                        </Grid>
+                        <StackPanel x:Name="EmptyState" Spacing="4" Visibility="Collapsed">
+                            <TextBlock Tag="loc:NoDevices" Text="No devices found" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <TextBlock Tag="loc:NoDevicesHint" Text="Connect a device, then select Refresh." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
-                        <Button Tag="loc:Refresh" x:Name="RefreshButton" Grid.Column="1" Style="{StaticResource HeaderIconButtonStyle}" VerticalAlignment="Top" Click="RefreshClick" AutomationProperties.Name="刷新所有设备" ToolTipService.ToolTip="刷新所有设备">
-                            <FontIcon Glyph="&#xE72C;" FontSize="16" Width="20" Height="20" IsTextScaleFactorEnabled="False" />
-                        </Button>
-                        <Button Tag="loc:Sort" x:Name="SortButton" Grid.Column="2" Style="{StaticResource HeaderIconButtonStyle}" VerticalAlignment="Top" AutomationProperties.Name="列表排序" ToolTipService.ToolTip="列表排序">
-                            <FontIcon Glyph="&#xE8CB;" FontSize="16" Width="20" Height="20" IsTextScaleFactorEnabled="False" />
-                            <Button.Flyout>
-                                <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                    <RadioMenuFlyoutItem x:Name="SortBattery" Text="按电量" GroupName="DeviceSortKey" Tag="600" Click="SortClick" />
-                                    <RadioMenuFlyoutItem x:Name="SortType" Text="按设备类型" GroupName="DeviceSortKey" Tag="601" Click="SortClick" />
-                                    <RadioMenuFlyoutItem x:Name="SortCharging" Text="按充电状态" GroupName="DeviceSortKey" Tag="602" Click="SortClick" />
-                                    <MenuFlyoutSeparator />
-                                    <RadioMenuFlyoutItem x:Name="SortAscending" Text="升序" GroupName="DeviceSortOrder" Tag="610" Click="SortClick" />
-                                    <RadioMenuFlyoutItem x:Name="SortDescending" Text="降序" GroupName="DeviceSortOrder" Tag="611" Click="SortClick" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-                        <Button Tag="loc:Settings" x:Name="SettingsButton" Grid.Column="3" Style="{StaticResource HeaderIconButtonStyle}" VerticalAlignment="Top" Click="SettingsClick">
-                            <FontIcon Glyph="&#xE713;" FontSize="16" Width="20" Height="20" IsTextScaleFactorEnabled="False" />
-                        </Button>
-                    </Grid>
-                    <StackPanel x:Name="EmptyState" Spacing="4" Visibility="Collapsed">
-                        <TextBlock Tag="loc:NoDevices" Text="No devices found" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                        <TextBlock Tag="loc:NoDevicesHint" Text="Connect a device, then select Refresh." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Grid x:Name="DeviceRows" ColumnSpacing="12" RowSpacing="12" />
+                        <TextBlock x:Name="DetailText" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Style="{ThemeResource CaptionTextBlockStyle}" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
-                    <Grid x:Name="DeviceRows" ColumnSpacing="12" RowSpacing="12" />
-                    <TextBlock x:Name="DetailText" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Style="{ThemeResource CaptionTextBlockStyle}" AutomationProperties.LiveSetting="Polite" />
-                </StackPanel>
-            </ScrollViewer>
+                </ScrollViewer>
+            </Grid>
             <NavigationView x:Name="SettingsPage" Visibility="Collapsed" PaneDisplayMode="Top" IsSettingsVisible="False" IsBackButtonVisible="Collapsed" SelectionChanged="SettingsNavigationChanged" AlwaysShowHeader="False" IsTitleBarAutoPaddingEnabled="False" BorderThickness="0" Background="Transparent">
                 <NavigationView.Resources>
                     <x:Double x:Key="SettingsControlWidth">320</x:Double>

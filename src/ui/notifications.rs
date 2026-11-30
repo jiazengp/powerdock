@@ -58,7 +58,7 @@ impl App {
                     &device.id,
                     &i18n::text("NotificationTitle"),
                     &body,
-                    icon::DeviceIcon::from_reading(&reading),
+                    self.device_icon(&device, &reading),
                     false,
                 ) {
                     if let Some(memory) = self.config.device_alerts.get_mut(&device.id) {
@@ -276,7 +276,7 @@ impl App {
                 &id,
                 i18n::text("NotificationTitle"),
                 body.into_owned(),
-                icon::DeviceIcon::from_reading(reading),
+                self.device_icon(device, reading),
                 sound,
                 false,
             );

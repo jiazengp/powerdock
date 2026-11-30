@@ -167,6 +167,7 @@ impl Worker {
             let mut timeout = Duration::ZERO;
             let mut failures = 0u64;
             let mut last_epoch = 1;
+            let mut connection_epoch = 0;
             let mut connection_retry = None;
             while !matches!(
                 rx.recv_timeout(timeout),
@@ -280,11 +281,11 @@ impl Worker {
                 let Some(wait) = scheduled_wait else {
                     continue;
                 };
-                publisher.change(expected, |state| {
-                    if let Some(entry) = state.devices.iter_mut().find(|d| d.id == sample.id) {
-                        *entry = sample;
-                    }
-                });
+                if sample.connection_status() == Some(false) {
+                    connection_epoch += 1;
+                }
+                sample.connection_epoch = connection_epoch;
+                publisher.change(expected, |state| state.update_sample(sample));
                 drop(control_state);
                 timeout = wait;
             }

@@ -108,7 +108,7 @@ impl Value {
 }
 
 pub const MAX_DEVICES: usize = 16;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Mouse,
@@ -241,11 +241,24 @@ pub struct Sample {
     pub session: u64,
     #[serde(skip)]
     pub reader_epoch: u64,
+    /// Advances when the worker observes a definite disconnect, even if the UI misses that sample.
+    #[serde(skip)]
+    pub connection_epoch: u64,
     /// Battery receipt can precede the latest live connection/attempt check.
     #[serde(skip)]
     pub value_observation: Option<(u64, Instant)>,
     pub result: Result<Reading, ReadError>,
     pub components: Vec<Component>,
+}
+
+impl Sample {
+    pub fn connection_status(&self) -> Option<bool> {
+        self.result
+            .as_ref()
+            .ok()
+            .map(|reading| reading.connected)
+            .or(self.connection)
+    }
 }
 
 /// Input IDs have already been canonicalized by the identity directory. Select
@@ -310,6 +323,7 @@ pub fn preview_devices() -> Vec<Tracked> {
                 identity: crate::identity::Evidence::Unverified,
                 session: 0,
                 reader_epoch: 0,
+                connection_epoch: 0,
                 value_observation: None,
                 components: Vec::new(),
                 result: Ok(Reading {

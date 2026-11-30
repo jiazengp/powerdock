@@ -48,6 +48,7 @@ fn sample(id: &str, proof: Evidence) -> battery::Sample {
         identity: proof,
         session: 1,
         reader_epoch: 1,
+        connection_epoch: 0,
         value_observation: None,
         components: Vec::new(),
         result: Ok(battery::Reading {
@@ -104,6 +105,54 @@ fn batch_recanonicalizes_earlier_endpoints_before_migrating_disabled_settings() 
     assert_eq!(config.threshold_for("a"), 0);
     assert!(config.alert_memory("a").latched);
     assert!(r.blocked.is_empty());
+}
+#[test]
+fn kind_alias_migration_retries_after_a_save_failure_without_blocking_reminders() {
+    let mut directory = Some(Directory::default());
+    let proof = Evidence::Strong("shared".into());
+    directory
+        .as_mut()
+        .unwrap()
+        .resolve("canonical", &proof, 1)
+        .unwrap();
+    directory
+        .as_mut()
+        .unwrap()
+        .resolve("alias", &proof, 1)
+        .unwrap();
+    let mut config = settings::Settings::default();
+    config
+        .device_kind_overrides
+        .insert("alias".into(), battery::Kind::Headset);
+    let mut samples = [sample("alias", proof.clone())];
+    let failed = reconcile(
+        &mut directory,
+        &mut config,
+        &mut samples,
+        |_| Ok(()),
+        |_| Err("disk".into()),
+    );
+    assert!(failed.blocked.is_empty());
+    assert!(failed.blocked_device_kinds.contains("canonical"));
+    assert_eq!(
+        config.device_kind_overrides["alias"],
+        battery::Kind::Headset
+    );
+    assert!(!config.device_kind_overrides.contains_key("canonical"));
+
+    let committed = reconcile(
+        &mut directory,
+        &mut config,
+        &mut [sample("alias", proof)],
+        |_| Ok(()),
+        |_| Ok(()),
+    );
+    assert!(committed.blocked_device_kinds.is_empty());
+    assert_eq!(
+        config.device_kind_overrides["canonical"],
+        battery::Kind::Headset
+    );
+    assert!(!config.device_kind_overrides.contains_key("alias"));
 }
 #[test]
 fn failed_settings_write_blocks_all_endpoints_of_the_physical_device_and_retries() {

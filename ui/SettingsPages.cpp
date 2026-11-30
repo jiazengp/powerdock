@@ -114,6 +114,8 @@ void MainWindow::ApplyLabels() {
         }
     };
     visit(Root());
+    if (auto feedback = DeviceTypeFeedback(); feedback.IsOpen())
+        feedback.Message(Text(unbox_value<hstring>(feedback.Tag())));
     Root().Language(locale);RefreshWindowTitle();
     SortBattery().Text(Text(L"SortBattery"));SortType().Text(Text(L"SortType"));SortCharging().Text(Text(L"SortCharging"));
     SortAscending().Text(Text(L"Asc"));SortDescending().Text(Text(L"Desc"));

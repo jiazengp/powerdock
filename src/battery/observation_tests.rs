@@ -11,6 +11,7 @@ fn sample(value: Value, source: Source, at: u64) -> Sample {
         identity: crate::identity::Evidence::Unverified,
         session: 1,
         reader_epoch: 0,
+        connection_epoch: 0,
         value_observation: None,
         components: Vec::new(),
         result: Ok(Reading {
@@ -162,10 +163,16 @@ fn precision_groups_keep_their_order_when_reversed_and_tray_uses_levels_only_as_
         ),
     ] {
         assert_eq!(
-            ordered(&devices, SortBy::Battery, order, 100)
-                .iter()
-                .map(|d| d.id.as_str())
-                .collect::<Vec<_>>(),
+            ordered(
+                &devices,
+                SortBy::Battery,
+                order,
+                100,
+                Tracked::detected_kind
+            )
+            .iter()
+            .map(|d| d.id.as_str())
+            .collect::<Vec<_>>(),
             ids
         );
     }

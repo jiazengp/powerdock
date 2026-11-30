@@ -130,6 +130,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 config,
                 last: None,
                 devices: Vec::new(),
+                device_types: Default::default(),
                 catalog: Vec::new(),
                 selected: None,
                 error: None,

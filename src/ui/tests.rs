@@ -151,6 +151,7 @@ pub(super) fn app() -> App {
         notification: null_mut(),
         last: None,
         devices: battery::preview_devices(),
+        device_types: Default::default(),
         catalog: Vec::new(),
         selected: None,
         error: None,

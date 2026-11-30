@@ -1,5 +1,6 @@
 //! Application state and monitoring coordination for the native host.
 mod commands;
+mod device_types;
 mod host;
 mod notifications;
 #[cfg(test)]
@@ -74,6 +75,7 @@ struct App {
     config: Settings,
     last: Option<(Reading, u64)>,
     devices: Vec<Tracked>,
+    device_types: device_types::DeviceTypes,
     catalog: Vec<monitor::Candidate>,
     selected: Option<String>,
     error: Option<String>,
@@ -250,6 +252,11 @@ impl App {
             // Strong aliases can collapse multiple endpoints. Prefer successful fresh
             // observations, retaining only one physical card before tracking state.
             battery::retain_preferred_samples(&mut snapshot.devices, settings::now());
+            self.reconcile_device_types(
+                &snapshot.devices,
+                &identities.blocked_device_kinds,
+                snapshot.identity_version(),
+            );
             self.catalog = snapshot.catalog;
             self.busy = snapshot
                 .devices

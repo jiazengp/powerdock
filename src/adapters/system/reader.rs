@@ -65,6 +65,24 @@ impl LinkHandle {
     }
 }
 
+pub(super) fn bluetooth_connection_status(
+    present: [bool; 2],
+    connected: [Option<bool>; 2],
+) -> Option<bool> {
+    if connected.contains(&Some(true)) {
+        return Some(true);
+    }
+    // One transport going offline does not tell us whether the other is still connected.
+    if present
+        .into_iter()
+        .zip(connected)
+        .any(|(present, state)| present && state.is_none())
+    {
+        return None;
+    }
+    connected.into_iter().flatten().next()
+}
+
 // Real ConnectionStatus values gate every path; AEP hints only affect discovery.
 pub(super) fn read_connected<T>(
     connected: [Option<bool>; 2],
@@ -284,13 +302,10 @@ impl Peripheral {
             link.sennheiser_identity = None;
             link.sennheiser_retry = None;
         }
-        *connection = if connected.contains(&Some(true)) {
-            Some(true)
-        } else if connected.contains(&Some(false)) {
-            Some(false)
-        } else {
-            None
-        };
+        *connection = bluetooth_connection_status(
+            [self.classic.is_some(), self.low_energy.is_some()],
+            connected,
+        );
         let metadata = link.metadata.as_ref().filter(|m| m.current()).cloned();
         let mut cached = if policy.source(Source::Windows) {
             metadata

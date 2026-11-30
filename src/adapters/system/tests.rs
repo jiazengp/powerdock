@@ -1,5 +1,20 @@
-use super::reader::{read_connected, standard_hid_fallback};
+use super::reader::{bluetooth_connection_status, read_connected, standard_hid_fallback};
 use super::*;
+
+#[test]
+fn bluetooth_requires_disconnected_status_from_each_present_transport() {
+    for (present, connected, expected) in [
+        ([true, true], [Some(false), None], None),
+        ([true, true], [None, Some(false)], None),
+        ([true, true], [Some(false), Some(true)], Some(true)),
+        ([true, true], [Some(false), Some(false)], Some(false)),
+        ([true, false], [Some(false), None], Some(false)),
+        ([false, true], [None, Some(false)], Some(false)),
+        ([false, false], [None, None], None),
+    ] {
+        assert_eq!(bluetooth_connection_status(present, connected), expected);
+    }
+}
 
 #[test]
 fn usb_query_uses_actual_source_and_preserves_standard_priority() {

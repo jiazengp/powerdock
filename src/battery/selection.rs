@@ -7,13 +7,14 @@ pub fn ordered(
     by: crate::settings::SortBy,
     order: crate::settings::SortOrder,
     now: u64,
+    display_kind: impl Fn(&Tracked) -> Kind,
 ) -> Vec<&Tracked> {
     use crate::settings::{SortBy, SortOrder};
     use std::cmp::Ordering;
     let rank = |device: &Tracked| -> Option<u8> {
         match by {
             SortBy::Battery => device.reading(now).and_then(Reading::percent),
-            SortBy::Type => match device.kind {
+            SortBy::Type => match display_kind(device) {
                 Kind::Mouse => Some(0),
                 Kind::Keyboard => Some(1),
                 Kind::Headset => Some(2),

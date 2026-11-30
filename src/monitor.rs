@@ -44,20 +44,40 @@ pub enum Command {
 #[derive(Clone)]
 pub struct Snapshot {
     pub generation: u64,
+    pub identity_revision: u64,
     pub devices: Vec<Sample>,
     pub catalog: Vec<Candidate>,
     pub error: Option<String>,
 }
 
 impl Snapshot {
+    pub fn identity_version(&self) -> (u64, u64) {
+        (self.generation, self.identity_revision)
+    }
+
+    pub(crate) fn update_sample(&mut self, sample: Sample) {
+        if let Some(entry) = self.devices.iter_mut().find(|entry| entry.id == sample.id) {
+            if entry.session != sample.session || entry.identity != sample.identity {
+                self.identity_revision += 1;
+            }
+            *entry = sample;
+        }
+    }
+
     fn reconcile(&mut self, targets: &[Target], policy: &settings::ProviderPreferences) {
         self.error = None;
         let ids: Vec<_> = targets.iter().map(Target::id).collect();
+        let old_len = self.devices.len();
         self.devices.retain(|sample| ids.contains(&sample.id));
+        let mut changed = self.devices.len() != old_len;
         for target in targets {
             if !self.devices.iter().any(|sample| sample.id == target.id()) {
                 self.devices.push(target.sample_for(policy));
+                changed = true;
             }
+        }
+        if changed {
+            self.identity_revision += 1;
         }
         self.devices.sort_by(|a, b| a.id.cmp(&b.id));
     }
@@ -91,6 +111,7 @@ impl Publisher {
             }
             let snapshot = slot.get_or_insert_with(|| Snapshot {
                 generation: expected,
+                identity_revision: 0,
                 devices: Vec::new(),
                 catalog: Vec::new(),
                 error: None,
@@ -98,6 +119,7 @@ impl Publisher {
             if snapshot.generation != expected {
                 *snapshot = Snapshot {
                     generation: expected,
+                    identity_revision: 0,
                     devices: Vec::new(),
                     catalog: Vec::new(),
                     error: None,

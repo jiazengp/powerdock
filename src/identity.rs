@@ -7,7 +7,7 @@ use std::{
 };
 
 const LIMIT: usize = 256 * 1024;
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Evidence {
     #[default]
     Unverified,
@@ -59,6 +59,7 @@ pub struct Resolution {
 pub struct Reconciled {
     pub endpoints: BTreeMap<String, Vec<String>>,
     pub blocked: BTreeSet<String>,
+    pub blocked_device_kinds: BTreeSet<String>,
     pub error: Option<String>,
 }
 fn temporary_id(endpoint: &str, session: u64) -> String {
@@ -117,25 +118,46 @@ pub fn reconcile(
         }
     } else if let Some(next) = next {
         let mut updated = config.clone();
+        let mut kind_conflicts = Vec::new();
         for id in samples.iter().map(|s| &s.id).collect::<BTreeSet<_>>() {
+            let aliases = next.aliases(id);
+            if aliases.iter().any(|a| {
+                config.device_thresholds.contains_key(a) || config.device_alerts.contains_key(a)
+            }) {
+                result.blocked.insert(id.clone());
+            }
+            if aliases
+                .iter()
+                .any(|a| config.device_kind_overrides.contains_key(a))
             {
-                let aliases = next.aliases(id);
-                if aliases.iter().any(|a| {
-                    config.device_thresholds.contains_key(a) || config.device_alerts.contains_key(a)
-                }) {
-                    result.blocked.insert(id.clone());
-                }
-                updated.merge_device_aliases(id, &aliases);
+                result.blocked_device_kinds.insert(id.clone());
+            }
+            if updated.merge_device_aliases(id, &aliases) {
+                kind_conflicts.push(id);
             }
         }
         *directory = Some(next);
-        if !result.blocked.is_empty() {
+        if !result.blocked.is_empty() || !result.blocked_device_kinds.is_empty() {
             match save_settings(&updated) {
                 Ok(()) => {
                     *config = updated;
                     result.blocked.clear();
+                    result.blocked_device_kinds.clear();
+                    for id in kind_conflicts {
+                        crate::diagnostics::debug(
+                            "device_kind_alias_conflict",
+                            serde_json::json!({"device_id":id}),
+                        );
+                    }
                 }
-                Err(error) => result.error = Some(format!("设备提醒设置迁移未保存：{error}")),
+                Err(error) => {
+                    let context = if result.blocked_device_kinds.is_empty() {
+                        "设备提醒设置迁移未保存"
+                    } else {
+                        "设备设置迁移未保存"
+                    };
+                    result.error = Some(format!("{context}：{error}"));
+                }
             }
         }
     }
@@ -221,6 +243,26 @@ impl Directory {
             .iter()
             .find(|(canonical, r)| canonical.as_str() == id || r.aliases.contains(id))
             .map_or_else(|| id.to_owned(), |(canonical, _)| canonical.clone())
+    }
+    pub fn has_physical_identity(&self, id: &str, evidence: &Evidence) -> bool {
+        let Some(record) = self.records.get(id) else {
+            return false;
+        };
+        match evidence {
+            Evidence::Unit(unit) => record.unit.as_ref() == Some(unit),
+            Evidence::Strong(proof) => {
+                record.evidence.contains(proof) && !self.ambiguous_proofs.contains(proof)
+            }
+            Evidence::Unverified => !self.alias_is_ambiguous(id),
+            Evidence::Route(_) => false,
+        }
+    }
+    pub fn is_confirmed_alias(&self, alias: &str, canonical: &str) -> bool {
+        !self.alias_is_ambiguous(alias)
+            && self
+                .records
+                .get(canonical)
+                .is_some_and(|record| record.aliases.contains(alias))
     }
     fn alias_is_ambiguous(&self, alias: &str) -> bool {
         self.ambiguous_units.contains(alias)

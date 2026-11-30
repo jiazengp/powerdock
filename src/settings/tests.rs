@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn device_kind_settings_default_to_auto_and_resolve_conflicting_aliases() {
+    let mut settings: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert!(settings.device_kind_overrides.is_empty());
+    let aliases = ["a".into(), "b".into()];
+    settings
+        .device_kind_overrides
+        .extend([("a".into(), Kind::Mouse), ("b".into(), Kind::Keyboard)]);
+    assert!(settings.merge_device_aliases("device", &aliases));
+    assert!(settings.device_kind_overrides.is_empty());
+    settings.device_kind_overrides.extend([
+        ("a".into(), Kind::Mouse),
+        ("b".into(), Kind::Keyboard),
+        ("device".into(), Kind::Other),
+    ]);
+    assert!(!settings.merge_device_aliases("device", &aliases));
+    let serialized = serde_json::to_vec(&settings).unwrap();
+    let loaded: Settings = serde_json::from_slice(&serialized).unwrap();
+    assert_eq!(
+        loaded.device_kind_overrides,
+        BTreeMap::from([("device".into(), Kind::Other)])
+    );
+}
+
+#[test]
 fn reader_registry_keeps_legacy_ids_and_disabled_reader_precedence() {
     use crate::battery::Source;
     let ids: std::collections::BTreeSet<_> =

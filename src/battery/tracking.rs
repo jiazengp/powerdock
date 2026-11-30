@@ -19,12 +19,7 @@ pub struct Tracked {
 }
 impl Tracked {
     pub fn update(sample: Sample, previous: Option<&Self>) -> Self {
-        let connection = sample
-            .result
-            .as_ref()
-            .ok()
-            .map(|r| r.connected)
-            .or(sample.connection);
+        let connection = sample.connection_status();
         let kind = sample.result.as_ref().map_or(sample.kind, |r| r.kind);
         let source = if sample.result.is_err() {
             previous
@@ -98,6 +93,11 @@ impl Tracked {
                 previous.and_then(|p| p.value_changed_at)
             },
         }
+    }
+    pub fn detected_kind(&self) -> Kind {
+        self.last
+            .as_ref()
+            .map_or(self.kind, |(reading, _)| reading.kind)
     }
     pub fn visible(&self, now: u64) -> bool {
         self.connection == Some(true) && fresh(self.observed_at, self.clock, now)

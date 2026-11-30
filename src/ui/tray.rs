@@ -3,18 +3,22 @@ use super::*;
 
 impl App {
     pub(super) fn tray_device_icon(&self, now: u64) -> icon::DeviceIcon {
-        self.last
-            .as_ref()
-            .filter(|_| {
-                self.devices
-                    .iter()
-                    .find(|device| Some(&device.id) == self.selected.as_ref())
-                    .is_some_and(|device| device.reading(now).is_some())
-            })
-            .map_or_else(
-                || icon::DeviceIcon::unknown(self.kind()),
-                |(reading, _)| icon::DeviceIcon::from_reading(reading),
-            )
+        // A rescan clears the selected reading before it replaces the device list.
+        let Some((reading, _)) = &self.last else {
+            return icon::DeviceIcon::unknown(Kind::Other);
+        };
+        let Some(device) = self
+            .devices
+            .iter()
+            .find(|d| Some(&d.id) == self.selected.as_ref())
+        else {
+            return icon::DeviceIcon::unknown(reading.kind);
+        };
+        if device.reading(now).is_some() {
+            self.device_icon(device, reading)
+        } else {
+            icon::DeviceIcon::unknown(self.display_kind(device))
+        }
     }
 
     pub(super) fn tray_data(&self) -> NOTIFYICONDATAW {

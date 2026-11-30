@@ -2,6 +2,7 @@
 #include "MainWindow.g.h"
 #include <map>
 #include <chrono>
+#include <optional>
 namespace winrt::PowerDockUI::implementation
 {
 struct MainWindow : MainWindowT<MainWindow>
@@ -83,6 +84,14 @@ struct MainWindow : MainWindowT<MainWindow>
     Microsoft::UI::Xaml::Controls::MenuFlyoutSubItem CreateReminderMenu(hstring const &id);
     void UpdateReminderMenu(Microsoft::UI::Xaml::FrameworkElement const &card,
                             Windows::Data::Json::JsonObject const &device, int globalThreshold);
+    static hstring DeviceKindGlyph(std::wstring_view kind);
+    void SetDeviceType(hstring const &id, hstring const &token, hstring const &kind);
+    void ShowDeviceTypeResult(std::optional<DWORD_PTR> result);
+    Microsoft::UI::Xaml::Controls::MenuFlyoutSubItem CreateDeviceTypeMenu(
+        hstring const &id, Microsoft::UI::Xaml::Controls::MenuFlyout const &flyout,
+        Microsoft::UI::Xaml::Controls::Button const &more);
+    void UpdateDeviceTypeMenu(Microsoft::UI::Xaml::Controls::MenuFlyoutSubItem const &menu,
+                              Windows::Data::Json::JsonObject const &device, bool opening = false);
     Microsoft::Windows::ApplicationModel::Resources::ResourceManager resourceManager{nullptr};
     Microsoft::Windows::ApplicationModel::Resources::ResourceMap resources{nullptr};
     Microsoft::Windows::ApplicationModel::Resources::ResourceContext resourceContext{nullptr};

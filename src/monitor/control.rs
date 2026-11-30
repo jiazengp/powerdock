@@ -18,10 +18,9 @@ pub(super) struct ControlState {
     pub(super) generation: u64,
     pub(super) workers: Vec<Registration>,
 }
-impl Controls {
-    pub fn accepts(&self, id: &str, session: u64, expected: u64) -> bool {
-        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.workers.iter().any(|w| {
+impl ControlState {
+    fn accepts(&self, id: &str, session: u64, expected: u64) -> bool {
+        self.workers.iter().any(|w| {
             w.id == id
                 && w.session == session
                 && w.epoch
@@ -29,6 +28,40 @@ impl Controls {
                     .is_some_and(|epoch| epoch.load(Ordering::Acquire) == expected)
         })
     }
+}
+impl Controls {
+    pub fn accepts(&self, id: &str, session: u64, expected: u64) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .accepts(id, session, expected)
+    }
+
+    /// The monitor can replace a result before the UI processes its wake-up message.
+    pub fn is_current_connection(
+        &self,
+        latest: &Latest,
+        generation: &AtomicU64,
+        session: u64,
+        connection_epoch: u64,
+        identity_version: (u64, u64),
+    ) -> bool {
+        // Match the worker's publication lock order. Release both before writing settings.
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        latest.lock().is_ok_and(|slot| {
+            slot.as_ref().is_some_and(|snapshot| {
+                snapshot.generation == generation.load(Ordering::Acquire)
+                    && snapshot.identity_version() == identity_version
+                    && snapshot.devices.iter().any(|sample| {
+                        sample.session == session
+                            && sample.connection_epoch == connection_epoch
+                            && sample.connection_status() == Some(true)
+                            && state.accepts(&sample.id, session, sample.reader_epoch)
+                    })
+            })
+        })
+    }
+
     pub fn new(policy: settings::ProviderPreferences) -> Self {
         Self(
             Arc::new(Mutex::new(ControlState {

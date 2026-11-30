@@ -153,10 +153,11 @@ impl Reader {
                 if self.session.is_none() {
                     self.session = Some(mchose::Session::open(d)?);
                 }
-                self.session
-                    .as_ref()
-                    .ok_or("设备会话不可用")?
-                    .query(epoch, expected)
+                self.session.as_ref().ok_or("设备会话不可用")?.query(
+                    &mut sample.connection,
+                    epoch,
+                    expected,
+                )
             })(),
             Target::Keyboard(t) => {
                 let primary_enabled = policy.keyboard_device_enabled(&t.device);

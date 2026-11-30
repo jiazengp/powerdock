@@ -66,19 +66,6 @@ void MainWindow::ReceiveState(std::string_view bytes)
     if(localeChanged){locale=incomingLocale;resourceContext=resourceManager.CreateResourceContext();resourceContext.QualifierValues().Insert(L"Language",locale);ApplyLabels();}
     UpdatePreferences(data);
     RefreshWindowTitle();
-    auto glyphFor = [](hstring const &kind) -> hstring {
-        if (kind == L"mouse")
-            return L"\uE962";
-        if (kind == L"keyboard")
-            return L"\uE765";
-        if (kind == L"headset")
-            return L"\uE7F6";
-        if (kind == L"phone")
-            return L"\uE8EA";
-        if (kind == L"gamepad")
-            return L"\uE7FC";
-        return L"\uE975";
-    };
     auto devices = data.GetNamedArray(L"devices", JsonArray{});
     std::map<std::wstring,FrameworkElement> existing;
     for(auto const &child:DeviceRows().Children()) {
@@ -165,15 +152,27 @@ void MainWindow::ReceiveState(std::string_view bytes)
             });
             menu.Items().Append(copy);
             menu.Items().Append(MenuFlyoutSeparator{});
+            menu.Items().Append(CreateDeviceTypeMenu(id, menu, more));
             menu.Items().Append(CreateReminderMenu(id));
             more.Flyout(menu);
         }
-        card.FindName(L"CardMore").as<Button>().Flyout().as<MenuFlyout>().Items().GetAt(0)
-            .as<MenuFlyoutItem>().IsEnabled(!preview && device.GetNamedString(L"reader",L"none")!=L"none");
+        const auto actions = card.FindName(L"CardMore").as<Button>().Flyout().as<MenuFlyout>();
+        actions.Items().GetAt(0).as<MenuFlyoutItem>().IsEnabled(
+            !preview && device.GetNamedString(L"reader", L"none") != L"none");
+        for (auto const &action : actions.Items())
+        {
+            if (auto type = action.try_as<MenuFlyoutSubItem>();
+                type && type.Name() == L"DeviceTypeMenu")
+            {
+                UpdateDeviceTypeMenu(type, device);
+                break;
+            }
+        }
         UpdateReminderMenu(card, device, static_cast<int>(data.GetNamedNumber(L"threshold", 20)));
         card.FindName(L"CardGlyph")
             .as<FontIcon>()
-            .Glyph(glyphFor(device.GetNamedString(L"kind", L"other")));
+            .Glyph(DeviceKindGlyph(
+                device.GetNamedString(L"display_kind", device.GetNamedString(L"kind", L"other"))));
         auto name = card.FindName(L"CardName").as<TextBlock>();
         name.Text(device.GetNamedString(L"name", Text(L"AppName")));
         ToolTipService::SetToolTip(name, box_value(name.Text()));

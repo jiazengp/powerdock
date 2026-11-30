@@ -1,6 +1,21 @@
 use super::*;
 use std::time::Instant;
 
+impl Controls {
+    pub(crate) fn register_sample(&self, sample: &Sample) -> Arc<AtomicU64> {
+        let epoch = Arc::new(AtomicU64::new(sample.reader_epoch));
+        let target = Target::Hid(hid_standard::Device::test_associated(&sample.id, "fixture"));
+        self.0.lock().unwrap().workers.push(Registration {
+            id: sample.id.clone(),
+            session: sample.session,
+            epoch: Arc::downgrade(&epoch),
+            target: Arc::new(target),
+            wake: mpsc::sync_channel(1).0,
+        });
+        epoch
+    }
+}
+
 #[test]
 fn expired_budget_cannot_start_io_even_with_idle_capacity() {
     let gate = Gate::default();

@@ -125,6 +125,7 @@ fn rediscovery_keeps_receiver_route_when_private_keyboard_reader_is_disabled() {
     assert_eq!(sources, [Source::HidStandard]);
     let mut snapshot = Snapshot {
         generation: 1,
+        identity_revision: 0,
         devices: vec![],
         catalog: vec![],
         error: None,
@@ -485,6 +486,7 @@ fn topology_merge_keeps_other_readings_and_marks_only_new_devices_pending() {
     });
     let mut state = Snapshot {
         generation: 7,
+        identity_revision: 0,
         devices: vec![good, removed.sample()],
         catalog: Vec::new(),
         error: None,

@@ -113,7 +113,7 @@ impl App {
         include_inactive: bool,
         now: u64,
     ) -> Vec<serde_json::Value> {
-        battery::ordered(&self.devices, self.config.sort_by, self.config.sort_order, now)
+        battery::ordered(&self.devices, self.config.sort_by, self.config.sort_order, now, |device| self.display_kind(device))
             .into_iter()
             .filter(|d| include_inactive || d.visible(now))
             .map(|d| {
@@ -144,7 +144,9 @@ impl App {
                     "id": d.id,
                     "name": d.name.chars().take(48).collect::<String>(),
                     "source": i18n::status(d.source.label()),
-                    "kind": d.last.as_ref().map_or(d.kind,|(r,_)|r.kind),
+                    "kind": d.detected_kind(),
+                    "display_kind": self.display_kind(d),
+                    "kind_settings": self.device_kind_state(d, now),
                     "percent": percent,
                     "battery": d.presentation(now),
                     "available": available,

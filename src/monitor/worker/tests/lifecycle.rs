@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn confirmed_disconnect_changes_the_connection_epoch_across_reconnect() {
+    let target = target("receiver", "synthetic");
+    let id = target.id();
+    let fixture = Fixture::new(std::slice::from_ref(&target));
+    fixture.controls.set_interval(300);
+    let worker = fixture.spawn(target, "receiver");
+    fixture.next().complete(40);
+    fixture.expect_percent(&id, 40);
+    let before = fixture.sample(&id);
+
+    worker.refresh();
+    // A transport reporting disconnection does not prove the peripheral went offline.
+    fixture.next().fail(Failure::Disconnected, None);
+    until(|| fixture.sample(&id).result.is_err());
+    assert_eq!(
+        fixture.sample(&id).connection_epoch,
+        before.connection_epoch
+    );
+
+    worker.refresh();
+    fixture.next().fail(Failure::Disconnected, Some(false));
+    until(|| fixture.sample(&id).connection_status() == Some(false));
+    worker.refresh();
+    fixture.next().complete(39);
+    fixture.expect_percent(&id, 39);
+    let after = fixture.sample(&id);
+    assert_eq!(after.session, before.session);
+    assert_eq!(after.reader_epoch, before.reader_epoch);
+    assert_eq!(after.connection_epoch, before.connection_epoch + 1);
+}
+
+#[test]
 fn full_wake_queue_does_not_lose_the_latest_interval() {
     let target = target("changing-interval", "synthetic");
     let fixture = Fixture::new(std::slice::from_ref(&target));

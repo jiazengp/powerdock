@@ -82,6 +82,13 @@ void MainWindow::AdvanceNavigationSmoke()
         require(!self->ReceiveStatePacket(7, bytes.substr(32768)), "interrupted fragments were retained");
         original.Insert(L"locale",JsonValue::CreateStringValue(self->locale));
         auto state=JsonObject::Parse(L"{\"version\":1,\"devices\":[{\"id\":\"i18n-mouse\",\"name\":\"Mouse %{percent}\",\"kind\":\"mouse\",\"percent\":15,\"available\":true,\"power\":\"Battery\"}]}");
+        const auto devices = state.GetNamedArray(L"devices");
+        const auto first = devices.GetAt(0).GetObject();
+        first.Insert(L"display_kind", JsonValue::CreateStringValue(L"headset"));
+        first.Insert(L"kind_settings",
+                     JsonObject::Parse(L"{\"choice\":\"headset\",\"token\":\"1\"}"));
+        devices.Append(JsonObject::Parse(
+            LR"({"id":"same-name-peer","name":"Mouse %{percent}","kind":"other","percent":30,"available":true,"kind_settings":{"choice":"auto","token":"2","connection_only":true}})"));
         state.Insert(L"read_budget",JsonObject::Parse(L"{\"budget_deferred\":2}"));
         for(auto const &language:{L"en-US",L"zh-CN",L"en-US"}) {
             const bool english=std::wstring_view{language}==L"en-US";
@@ -103,8 +110,75 @@ void MainWindow::AdvanceNavigationSmoke()
             auto card=self->DeviceRows().Children().GetAt(0).as<FrameworkElement>();
             auto more=card.FindName(L"CardMore").as<Button>();
             require(card.FindName(L"CardName").as<TextBlock>().Text()==L"Mouse %{percent}","language change modified device name");
-            require(more.Flyout().as<MenuFlyout>().Items().GetAt(0).as<MenuFlyoutItem>().Text()==self->Text(L"RefreshDevice"),"language change retained old device menu");
+            const auto actions = more.Flyout().as<MenuFlyout>().Items();
+            require(actions.GetAt(0).as<MenuFlyoutItem>().Text() == self->Text(L"RefreshDevice"),
+                    "language change retained old device menu");
+            const auto types = actions.GetAt(3).as<MenuFlyoutSubItem>();
+            require(types.Text() == self->Format(L"DeviceTypeCurrent",
+                                                 {{L"kind", self->Text(L"DeviceKindHeadset")}}),
+                    "device type menu did not show the localized effective kind");
+            const auto automatic = types.Items().GetAt(0).as<RadioMenuFlyoutItem>();
+            const auto headset = types.Items().GetAt(4).as<RadioMenuFlyoutItem>();
+            require(automatic.Text() == self->Format(L"DeviceTypeAutomatic",
+                                                     {{L"kind", self->Text(L"DeviceKindMouse")}}) &&
+                        !automatic.IsChecked() && headset.IsChecked(),
+                    "detected and selected device types were mixed");
+            require(headset.Icon().as<FontIcon>().Glyph() ==
+                            card.FindName(L"CardGlyph").as<FontIcon>().Glyph() &&
+                        headset.Text() == self->Text(L"DeviceKindHeadset"),
+                    "selection did not use the matching headset icon and label");
+            const auto peer = self->DeviceRows().Children().GetAt(1).as<FrameworkElement>();
+            const auto peerTypes = peer.FindName(L"CardMore")
+                                       .as<Button>()
+                                       .Flyout()
+                                       .as<MenuFlyout>()
+                                       .Items()
+                                       .GetAt(3)
+                                       .as<MenuFlyoutSubItem>();
+            const auto peerAutomatic = peerTypes.Items().GetAt(0).as<RadioMenuFlyoutItem>();
+            require(peerAutomatic.IsChecked() && headset.IsChecked() &&
+                        peerAutomatic.GroupName() != headset.GroupName(),
+                    "same-name devices shared a device type selection");
+            require(Automation::AutomationProperties::GetHelpText(peerTypes) ==
+                        self->Text(L"DeviceTypeConnectionOnly"),
+                    "connection-only device types need a localized scope description");
         }
+        first.Insert(L"display_kind", JsonValue::CreateStringValue(L"mouse"));
+        first.Insert(L"kind_settings", JsonObject::Parse(L"{\"choice\":\"auto\",\"token\":\"1\"}"));
+        self->ReceiveState(to_string(state.Stringify()));
+        const auto restored = self->DeviceRows().Children().GetAt(0).as<FrameworkElement>();
+        const auto restoredType = restored.FindName(L"CardMore")
+                                      .as<Button>()
+                                      .Flyout()
+                                      .as<MenuFlyout>()
+                                      .Items()
+                                      .GetAt(3)
+                                      .as<MenuFlyoutSubItem>();
+        require(restoredType.Items().GetAt(0).as<RadioMenuFlyoutItem>().IsChecked() &&
+                    restored.FindName(L"CardGlyph").as<FontIcon>().Glyph() ==
+                        self->DeviceKindGlyph(L"mouse"),
+                "restoring automatic did not update the existing card");
+        self->ShowDeviceTypeResult(std::nullopt);
+        const auto feedback = self->DeviceTypeFeedback();
+        require(feedback.Parent() == self->BatteryPage() && feedback.IsOpen() &&
+                    feedback.Severity() == InfoBarSeverity::Informational &&
+                    feedback.Message() == self->Text(L"DeviceTypeUnconfirmed"),
+                "an unconfirmed change needs visible feedback outside the card list");
+        self->ReceiveState(to_string(state.Stringify()));
+        require(feedback.IsOpen(), "a battery snapshot dismissed device type feedback");
+        state.Insert(L"locale", JsonValue::CreateStringValue(L"zh-CN"));
+        self->ReceiveState(to_string(state.Stringify()));
+        require(feedback.IsOpen() && feedback.Message() == self->Text(L"DeviceTypeUnconfirmed"),
+                "the open device type feedback retained the old language");
+        self->ShowDeviceTypeResult(2);
+        require(feedback.Severity() == InfoBarSeverity::Error &&
+                    feedback.Message() == self->Text(L"DeviceTypeSaveFailed"),
+                "an acknowledged save failure needs its own message");
+        self->ShowDeviceTypeResult(0);
+        require(feedback.Message() == self->Text(L"DeviceTypeUnavailable"),
+                "an unavailable device needs its own message");
+        self->ShowDeviceTypeResult(1);
+        require(!feedback.IsOpen(), "a successful selection kept the old feedback open");
         self->ReceiveState(to_string(original.Stringify()));
         self->OpenFromTray(0);break;
     }

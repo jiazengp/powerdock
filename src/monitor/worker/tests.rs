@@ -146,11 +146,16 @@ struct Started {
     id: String,
     session: u64,
     epoch: u64,
-    reply: SyncSender<u8>,
+    reply: SyncSender<(Result<u8, ReadError>, Option<bool>)>,
 }
 impl Started {
     fn complete(self, percent: u8) {
-        self.reply.send(percent).unwrap();
+        self.reply.send((Ok(percent), None)).unwrap();
+    }
+    fn fail(self, code: Failure, connection: Option<bool>) {
+        self.reply
+            .send((Err(ReadError::new(code, "scripted read")), connection))
+            .unwrap();
     }
 }
 
@@ -233,11 +238,12 @@ impl Fixture {
                         })
                         .unwrap();
                     // Intentionally ignore cancellation here: a driver can complete late.
-                    let percent = result
+                    let (percent, connection) = result
                         .recv_timeout(WAIT)
                         .map_err(|_| "timeout: scripted read")?;
+                    sample.connection = connection.or(sample.connection);
                     Ok(battery::Reading::new(
-                        battery::Value::reported(percent),
+                        battery::Value::reported(percent?),
                         Kind::Mouse,
                         battery::Power::Battery,
                     ))

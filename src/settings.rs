@@ -5,7 +5,7 @@ mod tests;
 
 #[cfg(test)]
 use crate::battery::Power;
-use crate::battery::Reading;
+use crate::battery::{Kind, Reading};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::{
@@ -156,6 +156,8 @@ pub struct Settings {
     pub alerts: AlertMemory,
     pub device_alerts: BTreeMap<String, AlertMemory>,
     pub device_thresholds: BTreeMap<String, u8>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub device_kind_overrides: BTreeMap<String, Kind>,
     pub sort_by: SortBy,
     pub sort_order: SortOrder,
     pub language: crate::i18n::Language,
@@ -174,6 +176,7 @@ impl Default for Settings {
             alerts: AlertMemory::default(),
             device_alerts: BTreeMap::new(),
             device_thresholds: BTreeMap::new(),
+            device_kind_overrides: BTreeMap::new(),
             sort_by: SortBy::Battery,
             sort_order: SortOrder::Asc,
             language: crate::i18n::Language::System,
@@ -193,6 +196,11 @@ impl Settings {
             && self.notifications.transparency_percent <= 100
             && self.device_alerts.len() <= 32
             && self.device_thresholds.len() <= 32
+            && self.device_kind_overrides.len() <= 32
+            && self
+                .device_kind_overrides
+                .keys()
+                .all(|id| device_id_valid(id))
             && self
                 .device_thresholds
                 .iter()
@@ -264,7 +272,11 @@ impl Settings {
         }
         self.device_alerts.entry(id.to_owned()).or_insert(legacy)
     }
-    pub fn merge_device_aliases(&mut self, canonical: &str, aliases: &[String]) {
+    /// Returns whether differing kind overrides on aliases were cleared.
+    pub fn merge_device_aliases(&mut self, canonical: &str, aliases: &[String]) -> bool {
+        let mut alias_kind = None;
+        let mut kind_conflict = false;
+        let has_canonical_kind = self.device_kind_overrides.contains_key(canonical);
         for alias in aliases.iter().filter(|id| id.as_str() != canonical) {
             if let Some(old) = self.device_thresholds.remove(alias) {
                 let value = self
@@ -283,7 +295,18 @@ impl Settings {
                 current.last_sent = current.last_sent.max(old.last_sent);
                 current.last_seen = current.last_seen.max(old.last_seen);
             }
+            if let Some(kind) = self.device_kind_overrides.remove(alias)
+                && !has_canonical_kind
+            {
+                kind_conflict |= alias_kind
+                    .replace(kind)
+                    .is_some_and(|previous| previous != kind);
+            }
         }
+        if let Some(kind) = alias_kind.filter(|_| !kind_conflict) {
+            self.device_kind_overrides.insert(canonical.into(), kind);
+        }
+        kind_conflict
     }
 }
 

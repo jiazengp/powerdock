@@ -12,6 +12,7 @@ fn device(id: &str, percent: u8, at: u64) -> Tracked {
             identity: crate::identity::Evidence::Unverified,
             session: 0,
             reader_epoch: 0,
+            connection_epoch: 0,
             value_observation: None,
             components: Vec::new(),
             result: Ok(Reading {
@@ -65,6 +66,7 @@ fn disconnected_and_unconfirmed_routes_hide_but_connected_unknown_battery_stays(
                 identity: crate::identity::Evidence::Unverified,
                 session: 0,
                 reader_epoch: 0,
+                connection_epoch: 0,
                 value_observation: None,
                 components: Vec::new(),
                 result: Err("battery unavailable".into()),
@@ -88,7 +90,7 @@ fn list_battery_order_reverses_known_values_but_unknown_is_always_last() {
         device("tie-b", 80, 100),
     ];
     let ids = |order| {
-        ordered(&rows, SortBy::Battery, order, 100)
+        ordered(&rows, SortBy::Battery, order, 100, Tracked::detected_kind)
             .iter()
             .map(|r| r.id.as_str())
             .collect::<Vec<_>>()
@@ -121,7 +123,7 @@ fn list_groups_types_and_power_without_changing_the_tray_minimum() {
         rows.push(row);
     }
     let ids = |by, order| {
-        ordered(&rows, by, order, 100)
+        ordered(&rows, by, order, 100, |device| device.kind)
             .iter()
             .map(|r| r.id.as_str())
             .collect::<Vec<_>>()

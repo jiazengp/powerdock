@@ -211,6 +211,7 @@ impl Target {
             clock: std::time::Instant::now(),
             session: 0,
             reader_epoch: 0,
+            connection_epoch: 0,
             value_observation: None,
             components: Vec::new(),
             identity: match self {
