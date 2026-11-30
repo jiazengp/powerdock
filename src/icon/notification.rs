@@ -6,12 +6,12 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 // small enough for a Windows process command line. Match ui/NotificationIcon.cpp.
 const SIDE: i32 = 64;
 
-pub fn encode(device: DeviceIcon) -> Result<String, String> {
+pub fn encode(device: DeviceIcon, show_percentage: bool) -> Result<String, String> {
     let pixels = pixels_for(
-        device.fill,
+        device,
         device.appearance(true, false),
         SIDE,
-        device.kind,
+        show_percentage,
     )?;
     let bgra: Vec<u8> = pixels.into_iter().flat_map(u32::to_le_bytes).collect();
     Ok(STANDARD.encode(bgra))
@@ -24,12 +24,19 @@ mod tests {
 
     #[test]
     fn payload_matches_the_tray_raster_in_bgra_order() {
-        let payload = |kind, percent| {
+        let payload = |kind, percent, show_percentage| {
             let reading = Reading::new(Value::reported(percent), kind, Power::Battery);
             let device = DeviceIcon::from_reading(&reading);
-            let decoded = STANDARD.decode(encode(device).unwrap()).unwrap();
-            let expected =
-                pixels_for(Some(percent), device.appearance(true, false), SIDE, kind).unwrap();
+            let decoded = STANDARD
+                .decode(encode(device, show_percentage).unwrap())
+                .unwrap();
+            let expected = pixels_for(
+                device,
+                device.appearance(true, false),
+                SIDE,
+                show_percentage,
+            )
+            .unwrap();
             assert_eq!(decoded.len(), (SIDE * SIDE * 4) as usize);
             assert!(
                 decoded
@@ -41,8 +48,11 @@ mod tests {
             );
             decoded
         };
-        payload(Kind::Headset, 15);
-        let mouse = payload(Kind::Mouse, 15);
-        assert_ne!(mouse, payload(Kind::Mouse, 20));
+        payload(Kind::Headset, 15, false);
+        let mouse = payload(Kind::Mouse, 15, false);
+        assert_ne!(mouse, payload(Kind::Mouse, 20, false));
+        let numbered_mouse = payload(Kind::Mouse, 15, true);
+        assert_ne!(mouse, numbered_mouse);
+        assert_ne!(numbered_mouse, payload(Kind::Headset, 15, true));
     }
 }

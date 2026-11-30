@@ -134,6 +134,7 @@ void MainWindow::ApplyLabels() {
         Automation::AutomationProperties::SetHelpText(control,text);
     };
     describe(StartupSwitch(),L"StartupDescription");
+    describe(BatteryPercentageSwitch(),L"ShowBatteryPercentageDescription");
     describe(MotionSwitch(),L"ReduceMotionDescription");
     describe(ThresholdChoice(),L"ReminderDescription");
     describe(AutoCheckSwitch(),L"AutoCheckDescription");
@@ -197,9 +198,10 @@ void MainWindow::UpdatePreferences(JsonObject const &data){
         if(AppWindow().TitleBar().PreferredTheme()!=caption)AppWindow().TitleBar().PreferredTheme(caption);
         ApplyFrameTheme();
     }
+    BatteryPercentageSwitch().IsOn(data.GetNamedBoolean(L"show_battery_percentage",false));
     const bool reduceMotion=data.GetNamedBoolean(L"reduce_motion",false);MotionSwitch().IsOn(reduceMotion);if(reduceMotion)StopPageMotion();
     for(auto const &control:{LanguageChoice(),ThemeChoice(),IntervalChoice(),ThresholdChoice(),NotificationStyleChoice()})control.IsEnabled(!preview);
-    for(auto const &control:{StartupSwitch(),MotionSwitch(),AutoCheckSwitch(),AutoDownloadSwitch(),SystemProxySwitch(),PreviewSwitch()})control.IsEnabled(!preview);
+    for(auto const &control:{StartupSwitch(),BatteryPercentageSwitch(),MotionSwitch(),AutoCheckSwitch(),AutoDownloadSwitch(),SystemProxySwitch(),PreviewSwitch()})control.IsEnabled(!preview);
     TestNoticeButton().IsEnabled(!preview);
     auto prefs=data.GetNamedObject(L"update_preferences",JsonObject{});
     AutoCheckSwitch().IsOn(prefs.GetNamedBoolean(L"auto_check",true));AutoDownloadSwitch().IsOn(prefs.GetNamedBoolean(L"auto_download",true));PreviewSwitch().IsOn(prefs.GetNamedBoolean(L"preview",false));
@@ -290,6 +292,7 @@ void MainWindow::PreferenceToggled(IInspectable const &sender,RoutedEventArgs co
     auto control=sender.as<ToggleSwitch>();
     hstring key;
     if(control==MotionSwitch())key=L"reduce_motion";
+    else if(control==BatteryPercentageSwitch())key=L"show_battery_percentage";
     else if(control==AutoCheckSwitch())key=L"auto_check";
     else if(control==AutoDownloadSwitch())key=L"auto_download";
     else if(control==SystemProxySwitch())key=L"follow_system_proxy";

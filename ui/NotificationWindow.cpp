@@ -44,22 +44,28 @@ void NotificationWindow::UpdateAppearance() {
         const auto value=GetSysColor(index);
         return Windows::UI::Color{255,GetRValue(value),GetGValue(value),GetBValue(value)};
     };
-    backgroundBrush.Color(highContrast?systemColor(COLOR_WINDOW):Windows::UI::Color{alpha,16,16,16});
+    const auto surface = highContrast ? systemColor(COLOR_WINDOW) : Windows::UI::Color{255,16,16,16};
+    auto background = surface;
+    background.A = alpha;
+    backgroundBrush.Color(background);
     accentBrush.Color(highContrast?systemColor(COLOR_HIGHLIGHT):Windows::UI::Color{alpha,15,108,189});
     foregroundBrush.Color(highContrast?systemColor(COLOR_WINDOWTEXT):Windows::UI::Color{255,245,245,245});
+    if (iconBackingBrush)
+        iconBackingBrush.Color(surface);
     deviceIcon.UpdateContrast(highContrast,foregroundBrush.Color());
 }
 
 Window NotificationWindow::Show(std::vector<std::wstring> const &arguments) {
     std::wstring title=L"PowerDock", body, position=L"top-right";
     std::wstring_view encodedIcon, deviceType;
-    bool primary=false;
+    bool primary=false, numberedIcon=false;
     for (size_t i=1; i<arguments.size(); ++i) {
         auto const &arg=arguments[i];
         if (arg==L"--title" && i+1<arguments.size()) title=arguments[++i];
         else if (arg==L"--body" && i+1<arguments.size()) body=arguments[++i];
         else if (arg==L"--device-icon" && i+1<arguments.size()) encodedIcon=arguments[++i];
         else if (arg==L"--device-type" && i+1<arguments.size()) deviceType=std::wstring_view{arguments[++i]}.substr(0,64);
+        else if (arg==L"--numbered-device-icon") numberedIcon=true;
         else if (arg==L"--host" && i+1<arguments.size()) host=reinterpret_cast<HWND>(_wcstoui64(arguments[++i].c_str(),nullptr,10));
         else if (arg==L"--parent" && i+1<arguments.size()) parent=wcstoul(arguments[++i].c_str(),nullptr,10);
         else if (arg==L"--reduce-motion") reduced=true;
@@ -141,7 +147,21 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments) {
     if (smoke && !encodedIcon.empty() && !icon.try_as<Image>()) {
         std::fputs("Notification device icon failed to load\n",stderr);Close(false);
     }
-    content.Children().Append(icon);
+    if (numberedIcon && icon.try_as<Image>()) {
+        // The number is cut out of the battery badge. Give it a solid surface even
+        // when the popup reveals everything behind it.
+        Border backing;
+        backing.Height(30);
+        backing.HorizontalAlignment(HorizontalAlignment::Stretch);
+        backing.VerticalAlignment(VerticalAlignment::Center);
+        backing.CornerRadius({4,4,4,4});
+        iconBackingBrush = Media::SolidColorBrush{};
+        backing.Background(iconBackingBrush);
+        backing.Child(icon);
+        content.Children().Append(backing);
+    } else {
+        content.Children().Append(icon);
+    }
     UpdateAppearance();
     StackPanel text;
     text.Spacing(4);text.VerticalAlignment(VerticalAlignment::Center);Grid::SetColumn(text,1);
@@ -317,8 +337,10 @@ void NotificationWindow::FinishMotion(bool exit) {
         if(!reduced && elapsed<expected-20) {std::fputs("Card animation completed prematurely\n",stderr);Close(false);return;}
         if(!exit) {
             const auto content=face.Child().as<Grid>();
-            const auto icon=content.Children().GetAt(0).try_as<Image>();
-            if(icon && (!icon.Source() || icon.ActualWidth()<=0 || icon.ActualHeight()<=0)) {
+            const auto iconSlot=content.Children().GetAt(0);
+            const auto backing=iconSlot.try_as<Border>();
+            const auto icon=(backing?backing.Child():iconSlot).try_as<Image>();
+            if((backing || icon) && (!icon || !icon.Source() || icon.ActualWidth()<=0 || icon.ActualHeight()<=0)) {
                 std::fputs("Notification device icon is not visible\n",stderr);Close(false);return;
             }
             const auto text=content.Children().GetAt(1).as<StackPanel>();
@@ -354,6 +376,13 @@ void NotificationWindow::Close(bool passed) {
            face.Opacity()!=1 || viewport.Opacity()!=1 ||
            (offscreen<0?revealClip.LeftInset():revealClip.RightInset())!=std::abs(offscreen)-2) {
             std::fputs("Notification background transparency policy failed\n",stderr);passed=false;
+        }
+        if (iconBackingBrush) {
+            const auto backingAlpha = iconBackingBrush.Color().A;
+            std::fprintf(stdout,"Numbered icon backing: alpha=%u\n",static_cast<unsigned>(backingAlpha));
+            if (backingAlpha != 255) {
+                std::fputs("Numbered notification icon needs an opaque backing\n",stderr);passed=false;
+            }
         }
         std::fprintf(stdout,"Notification transparency: requested=%lu effective=%lu alpha=%u text_alpha=%u\n",
             transparencyPercent,effectiveTransparency,static_cast<unsigned>(alpha),static_cast<unsigned>(foregroundBrush.Color().A));

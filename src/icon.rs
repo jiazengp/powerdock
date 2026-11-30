@@ -1,4 +1,4 @@
-//! Shared peripheral glyph and proportional battery badge for the tray and overlay.
+//! Shared battery icon rasterizer for the tray and overlay.
 pub mod notification;
 
 use crate::{
@@ -15,6 +15,7 @@ use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessagin
 pub struct DeviceIcon {
     pub kind: Kind,
     pub fill: Option<u8>,
+    pub percent: Option<u8>,
     pub charging: bool,
 }
 
@@ -23,6 +24,7 @@ impl DeviceIcon {
         Self {
             kind: reading.kind,
             fill: reading.value.icon_fill(),
+            percent: reading.percent(),
             charging: reading.power == Power::Charging && reading.percent().is_some(),
         }
     }
@@ -31,8 +33,13 @@ impl DeviceIcon {
         Self {
             kind,
             fill: None,
+            percent: None,
             charging: false,
         }
+    }
+
+    pub fn displayed_percentage(self, show_percentage: bool) -> Option<u8> {
+        self.percent.filter(|_| show_percentage)
     }
 
     pub fn appearance(self, dark: bool, high_contrast: bool) -> Appearance {
@@ -105,17 +112,161 @@ fn rounded(x: f32, y: f32, b: [f32; 4], radius: f32) -> bool {
     let cy = y.clamp(t + radius, bottom - radius);
     (x - cx) * (x - cx) + (y - cy) * (y - cy) <= radius * radius
 }
-/// System peripheral glyph with a lower-right battery modifier.
-/// Percentage is deliberately in the Shell tooltip and panel, not tiny tray numerals.
-pub fn pixels(percent: Option<u8>, style: Appearance, size: i32) -> Result<Vec<u32>, String> {
-    pixels_for(percent, style, size, Kind::Mouse)
+const NUMBERED_BODY: [f32; 4] = [5.0, 8.85, 14.5, 15.6];
+const NUMBERED_CLEARANCE: [f32; 4] = [4.1, 8.0, 16.0, 16.0];
+
+fn numbered_battery(
+    x: f32,
+    y: f32,
+    fill_edge: f32,
+    glyph_alpha: f32,
+    ink: [f32; 3],
+    fill: [f32; 3],
+) -> [f32; 4] {
+    let (color, opacity) = if rounded(x, y, NUMBERED_BODY, 1.4) {
+        // Keep the tiny numeral in one polarity across both sides of the fill.
+        // WinUI retains this alpha contrast when it recolors the bitmap.
+        if x < fill_edge {
+            (fill, 1.0 - glyph_alpha)
+        } else {
+            (ink, 0.73 * (1.0 - glyph_alpha))
+        }
+    } else if rounded(x, y, [14.55, 11.0, 15.9, 13.45], 0.5) {
+        (fill, 0.8)
+    } else {
+        (ink, 0.0)
+    };
+    [
+        color[0] * opacity,
+        color[1] * opacity,
+        color[2] * opacity,
+        255.0 * opacity,
+    ]
 }
-pub fn pixels_for(
-    percent: Option<u8>,
+
+#[derive(Default)]
+struct GlyphMask {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+    layout: [f32; 4],
+}
+
+impl GlyphMask {
+    unsafe fn draw(
+        dc: HDC,
+        bits: *mut u32,
+        side: i32,
+        label: &str,
+        (face, font_height, weight): (&str, i32, u32),
+        [max_width, max_height, center_x, center_y]: [f32; 4],
+    ) -> Self {
+        unsafe {
+            std::ptr::write_bytes(bits, 0, (side * side) as usize);
+            let font = CreateFontW(
+                -font_height,
+                0,
+                0,
+                0,
+                weight as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                OUT_DEFAULT_PRECIS as u32,
+                CLIP_DEFAULT_PRECIS as u32,
+                ANTIALIASED_QUALITY as u32,
+                DEFAULT_PITCH as u32,
+                wide(face).as_ptr(),
+            );
+            let previous = SelectObject(dc, font);
+            let glyph = wide(label);
+            let mut bounds = RECT {
+                left: 0,
+                top: 0,
+                right: side,
+                bottom: side,
+            };
+            DrawTextW(
+                dc,
+                glyph.as_ptr(),
+                -1,
+                &mut bounds,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            GdiFlush();
+            SelectObject(dc, previous);
+            DeleteObject(font);
+
+            let side = side as usize;
+            let mask = std::slice::from_raw_parts(bits, side * side);
+            let mut left = side;
+            let mut top = side;
+            let mut right = 0;
+            let mut bottom = 0;
+            for (y, row) in mask.chunks_exact(side).enumerate() {
+                for (x, pixel) in row.iter().enumerate() {
+                    if *pixel as u8 != 0 {
+                        left = left.min(x);
+                        top = top.min(y);
+                        right = right.max(x + 1);
+                        bottom = bottom.max(y + 1);
+                    }
+                }
+            }
+            if right <= left || bottom <= top {
+                return Self::default();
+            }
+            let width = right - left;
+            let height = bottom - top;
+            let mut pixels = Vec::with_capacity(width * height);
+            for y in top..bottom {
+                pixels.extend(
+                    mask[y * side + left..y * side + right]
+                        .iter()
+                        .map(|p| *p as u8),
+                );
+            }
+            let scale = (max_height / height as f32).min(max_width / width as f32);
+            let drawn_width = width as f32 * scale;
+            let drawn_height = height as f32 * scale;
+            Self {
+                pixels,
+                width,
+                height,
+                layout: [
+                    center_x - drawn_width / 2.0,
+                    center_y - drawn_height / 2.0,
+                    drawn_width,
+                    drawn_height,
+                ],
+            }
+        }
+    }
+
+    fn sample(&self, x: f32, y: f32) -> f32 {
+        let [left, top, width, height] = self.layout;
+        if x < left || x >= left + width || y < top || y >= top + height {
+            return 0.0;
+        }
+        let gx = ((x - left) / width * self.width as f32) as usize;
+        let gy = ((y - top) / height * self.height as f32) as usize;
+        if gx < self.width && gy < self.height {
+            f32::from(self.pixels[gy * self.width + gx]) / 255.0
+        } else {
+            0.0
+        }
+    }
+}
+
+fn pixels_for(
+    device: DeviceIcon,
     style: Appearance,
     size: i32,
-    kind: Kind,
+    show_percentage: bool,
 ) -> Result<Vec<u32>, String> {
+    let number = device.displayed_percentage(show_percentage);
+    let percent = device.fill;
     unsafe {
         if !(16..=128).contains(&size) {
             return Err("无效的设备图标尺寸".into());
@@ -138,64 +289,40 @@ pub fn pixels_for(
             DeleteDC(dc);
             return Err("无法创建设备字形位图".into());
         }
-        std::ptr::write_bytes(bits.cast::<u8>(), 0, (side * side * 4) as usize);
         let previous = SelectObject(dc, bitmap);
-        let font = CreateFontW(
-            -side,
-            0,
-            0,
-            0,
-            FW_NORMAL as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            OUT_DEFAULT_PRECIS as u32,
-            CLIP_DEFAULT_PRECIS as u32,
-            ANTIALIASED_QUALITY as u32,
-            DEFAULT_PITCH as u32,
-            wide("Segoe Fluent Icons").as_ptr(),
-        );
-        let old_font = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, 0xFFFFFF);
-        let glyph = wide(kind.glyph().to_string());
-        let mut bounds = RECT {
-            left: 0,
-            top: 0,
-            right: side,
-            bottom: side,
-        };
-        DrawTextW(
+        let glyph = GlyphMask::draw(
             dc,
-            glyph.as_ptr(),
-            1,
-            &mut bounds,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            bits.cast(),
+            side,
+            &device.kind.glyph().to_string(),
+            ("Segoe Fluent Icons", side, FW_NORMAL),
+            [13.6, 14.9, 7.15, 7.8],
         );
-        GdiFlush();
-        let mask = std::slice::from_raw_parts(bits.cast::<u32>(), (side * side) as usize);
-        let mut left = side;
-        let mut top = side;
-        let mut right = 0;
-        let mut bottom = 0;
-        for y in 0..side {
-            for x in 0..side {
-                if mask[(y * side + x) as usize] & 255 > 0 {
-                    left = left.min(x);
-                    top = top.min(y);
-                    right = right.max(x + 1);
-                    bottom = bottom.max(y + 1);
-                }
-            }
-        }
-        let glyph_width = (right - left).max(1) as f32;
-        let glyph_height = (bottom - top).max(1) as f32;
-        let scale = (14.9 / glyph_height).min(13.6 / glyph_width);
-        let height = glyph_height * scale;
-        let width = glyph_width * scale;
-        let glyph_left = (14.3 - width) / 2.0;
-        let glyph_top = (15.6 - height) / 2.0;
+        let numbered = number.map(|number| {
+            let [left, top, right, bottom] = NUMBERED_BODY;
+            let weight = if size <= 20 { FW_BOLD } else { FW_SEMIBOLD };
+            let numeral = GlyphMask::draw(
+                dc,
+                bits.cast(),
+                side,
+                &number.to_string(),
+                ("Segoe UI", side * 7 / 16, weight),
+                [
+                    right - left - 1.3,
+                    4.65,
+                    (left + right) / 2.0,
+                    (top + bottom) / 2.0 - 0.1,
+                ],
+            );
+            let edge = left + (right - left) * f32::from(number) / 100.0;
+            (numeral, edge)
+        });
+        SelectObject(dc, previous);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+
         let ink = channels(style.foreground);
         let fill = channels(style.fill);
         let unit = 16.0 / side as f32;
@@ -207,36 +334,37 @@ pub fn pixels_for(
                     for sx in 0..factor {
                         let x = (px * factor + sx) as f32 * unit + unit / 2.0;
                         let y = (py * factor + sy) as f32 * unit + unit / 2.0;
-                        let mut p = [0.0; 4];
-                        if x >= glyph_left
-                            && x < glyph_left + width
-                            && y >= glyph_top
-                            && y < glyph_top + height
+                        let p = if let Some((numeral, edge)) = &numbered
+                            && rounded(x, y, NUMBERED_CLEARANCE, 2.0)
                         {
-                            let gx = left + ((x - glyph_left) / width * glyph_width) as i32;
-                            let gy = top + ((y - glyph_top) / height * glyph_height) as i32;
-                            if gx >= 0 && gx < side && gy >= 0 && gy < side {
-                                let a = (mask[(gy * side + gx) as usize] & 255) as f32 / 255.0;
-                                p = [ink[0] * a, ink[1] * a, ink[2] * a, 255.0 * a];
+                            numbered_battery(x, y, *edge, numeral.sample(x, y), ink, fill)
+                        } else if numbered.is_none() && x > 6.25 && y > 9.7 {
+                            // Keep a transparent gap between the device and its battery badge.
+                            let outer = rounded(x, y, [7.0, 10.6, 14.9, 15.35], 0.65);
+                            let inner = rounded(x, y, [8.0, 11.55, 13.95, 14.4], 0.15);
+                            let terminal = (14.9..15.9).contains(&x) && (12.0..14.0).contains(&y);
+                            let frame = (outer && !inner) || terminal;
+                            let level = inner
+                                && percent.is_some()
+                                && x <= 8.0
+                                    + 5.95 * f32::from(percent.unwrap_or(0).min(100)) / 100.0;
+                            let unknown = inner
+                                && percent.is_none()
+                                && ((x - 8.0) / 5.95 + (y - 11.55) / 2.85 - 1.0).abs() < 0.17;
+                            if frame || level || unknown {
+                                [fill[0], fill[1], fill[2], 255.0]
+                            } else {
+                                [0.0; 4]
                             }
-                        }
-                        // A transparent one-pixel separation keeps the modifier recognizable.
-                        if x > 6.25 && y > 9.7 {
-                            p = [0.0; 4];
-                        }
-                        let outer = rounded(x, y, [7.0, 10.6, 14.9, 15.35], 0.65);
-                        let inner = rounded(x, y, [8.0, 11.55, 13.95, 14.4], 0.15);
-                        let terminal = (14.9..15.9).contains(&x) && (12.0..14.0).contains(&y);
-                        let frame = (outer && !inner) || terminal;
-                        let level = inner
-                            && percent.is_some()
-                            && x <= 8.0 + 5.95 * f32::from(percent.unwrap_or(0).min(100)) / 100.0;
-                        let unknown = inner
-                            && percent.is_none()
-                            && ((x - 8.0) / 5.95 + (y - 11.55) / 2.85 - 1.0).abs() < 0.17;
-                        if frame || level || unknown {
-                            p = [fill[0], fill[1], fill[2], 255.0];
-                        }
+                        } else {
+                            let glyph_alpha = glyph.sample(x, y);
+                            [
+                                ink[0] * glyph_alpha,
+                                ink[1] * glyph_alpha,
+                                ink[2] * glyph_alpha,
+                                255.0 * glyph_alpha,
+                            ]
+                        };
                         for c in 0..4 {
                             sum[c] += p[c] / (factor * factor) as f32;
                         }
@@ -248,17 +376,17 @@ pub fn pixels_for(
                     | (sum[2].round() as u32);
             }
         }
-        SelectObject(dc, old_font);
-        DeleteObject(font);
-        SelectObject(dc, previous);
-        DeleteObject(bitmap);
-        DeleteDC(dc);
         Ok(result)
     }
 }
-pub fn create(device: DeviceIcon, style: Appearance, size: i32) -> Result<HICON, String> {
+pub fn create(
+    device: DeviceIcon,
+    style: Appearance,
+    size: i32,
+    show_percentage: bool,
+) -> Result<HICON, String> {
     unsafe {
-        let pixels = pixels_for(device.fill, style, size, device.kind)?;
+        let pixels = pixels_for(device, style, size, show_percentage)?;
         let mut info: BITMAPINFO = zeroed();
         info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
         info.bmiHeader.biWidth = size;
@@ -289,22 +417,26 @@ pub fn create(device: DeviceIcon, style: Appearance, size: i32) -> Result<HICON,
         }
     }
 }
-/// Contact sheet uses this exact rasterizer: 16 px native, and 24 px at 2x zoom.
+/// Both icon modes in light and dark: 16 px native, and 28 px at 2x zoom.
 pub fn export_preview(path: &std::path::Path) -> Result<(), String> {
     let width = 640usize;
-    let height = 240usize;
+    let height = 480usize;
     let mut canvas = vec![0u8; width * height * 4];
     let cases = [
-        Some(100),
-        Some(75),
-        Some(37),
-        Some(20),
-        Some(5),
-        Some(0),
-        Some(60),
-        None,
+        (Kind::Mouse, Some(100)),
+        (Kind::Keyboard, Some(75)),
+        (Kind::Headset, Some(37)),
+        (Kind::Gamepad, Some(20)),
+        (Kind::Phone, Some(5)),
+        (Kind::Mouse, Some(0)),
+        (Kind::Headset, Some(60)),
+        (Kind::Keyboard, None),
     ];
-    for (row, dark) in [false, true].into_iter().enumerate() {
+    for (row, (dark, show_percentage)) in
+        [(false, false), (true, false), (false, true), (true, true)]
+            .into_iter()
+            .enumerate()
+    {
         let bg = if dark { [32u8; 3] } else { [250u8; 3] };
         for y in row * 120..(row + 1) * 120 {
             for x in 0..width {
@@ -313,10 +445,16 @@ pub fn export_preview(path: &std::path::Path) -> Result<(), String> {
                 canvas[at + 3] = 255;
             }
         }
-        for (column, percent) in cases.iter().copied().enumerate() {
-            let style = appearance(dark, false, percent, column == 6);
-            for (dy, size, zoom) in [(16, 16, 1), (51, 24, 2)] {
-                let image = pixels(percent, style, size)?;
+        for (column, (kind, percent)) in cases.into_iter().enumerate() {
+            let device = DeviceIcon {
+                kind,
+                fill: percent,
+                percent,
+                charging: column == 6,
+            };
+            let style = device.appearance(dark, false);
+            for (dy, size, zoom) in [(16, 16, 1), (51, 28, 2)] {
+                let image = pixels_for(device, style, size, show_percentage)?;
                 for y in 0..size as usize {
                     for x in 0..size as usize {
                         let p = image[y * size as usize + x];
@@ -356,6 +494,12 @@ pub fn export_preview(path: &std::path::Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::battery::{Level, Value};
+
+    fn mouse_icon(value: Value) -> DeviceIcon {
+        DeviceIcon::from_reading(&Reading::new(value, Kind::Mouse, Power::Battery))
+    }
+
     #[test]
     fn colors_reflect_charge_and_level() {
         assert_ne!(
@@ -372,7 +516,7 @@ mod tests {
         let style = appearance(true, false, Some(50), false);
         let mut previous = 0u64;
         for percent in [0, 20, 50, 100] {
-            let image = pixels(Some(percent), style, 16).unwrap();
+            let image = pixels_for(mouse_icon(Value::reported(percent)), style, 16, false).unwrap();
             let alpha: u64 = (11..15)
                 .flat_map(|y| (8..14).map(move |x| y * 16 + x))
                 .map(|i| u64::from(image[i] >> 24))
@@ -382,7 +526,7 @@ mod tests {
         }
     }
     #[test]
-    fn all_peripheral_kinds_render_at_native_tray_sizes() {
+    fn every_device_glyph_stays_visible_with_battery_numbers_on_or_off() {
         for kind in [
             Kind::Mouse,
             Kind::Keyboard,
@@ -391,34 +535,92 @@ mod tests {
             Kind::Phone,
             Kind::Other,
         ] {
-            for size in [16, 24, 32] {
-                let image = pixels_for(
-                    Some(18),
-                    appearance(true, false, Some(18), false),
-                    size,
+            for size in [16, 24, 32, 64] {
+                let device = DeviceIcon::from_reading(&Reading::new(
+                    Value::reported(18),
                     kind,
-                )
-                .unwrap();
-                assert!(image.iter().any(|p| p >> 24 != 0));
-                assert!(image.iter().all(|p| {
-                    let a = p >> 24;
-                    (p & 255) <= a && ((p >> 8) & 255) <= a && ((p >> 16) & 255) <= a
-                }));
+                    Power::Battery,
+                ));
+                let style = device.appearance(true, false);
+                let plain = pixels_for(device, style, size, false).unwrap();
+                let numbered = pixels_for(device, style, size, true).unwrap();
+                let top = (size * (size / 2)) as usize;
+                assert!(plain[..top].iter().any(|pixel| pixel >> 24 != 0));
+                assert_eq!(plain[..top], numbered[..top], "{kind:?} at {size} px");
+                let left = (size / 4) as usize;
+                for (plain_row, numbered_row) in plain
+                    .chunks_exact(size as usize)
+                    .zip(numbered.chunks_exact(size as usize))
+                {
+                    assert_eq!(
+                        plain_row[..left],
+                        numbered_row[..left],
+                        "{kind:?} at {size} px"
+                    );
+                }
+                assert_ne!(plain[top..], numbered[top..], "{kind:?} at {size} px");
             }
         }
     }
     #[test]
     fn raster_is_premultiplied_at_all_supported_tray_sizes() {
-        for size in [16, 20, 24, 32] {
+        for size in [16, 20, 24, 32, 64] {
             for p in [None, Some(0), Some(5), Some(37), Some(100)] {
-                let image = pixels(p, appearance(true, false, p, false), size).unwrap();
-                assert_eq!(image.len(), (size * size) as usize);
-                assert!(image.iter().any(|p| p >> 24 != 0));
-                assert!(image.iter().all(|p| {
-                    let a = p >> 24;
-                    (p & 255) <= a && ((p >> 8) & 255) <= a && ((p >> 16) & 255) <= a
-                }));
+                let device = mouse_icon(p.map_or(Value::Unknown, Value::reported));
+                for show in [false, true] {
+                    let image =
+                        pixels_for(device, device.appearance(true, false), size, show).unwrap();
+                    assert_eq!(image.len(), (size * size) as usize);
+                    assert!(image.iter().any(|p| p >> 24 != 0));
+                    assert!(image.iter().all(|p| {
+                        let a = p >> 24;
+                        (p & 255) <= a && ((p >> 8) & 255) <= a && ((p >> 16) & 255) <= a
+                    }));
+                }
             }
+        }
+    }
+
+    #[test]
+    fn only_reported_percentages_get_a_number_in_the_badge() {
+        for value in [
+            Value::Ordinal { level: Level::High },
+            Value::EstimatedPercent {
+                percent: 75,
+                model_version: 1,
+            },
+            Value::Unknown,
+        ] {
+            let icon = mouse_icon(value);
+            let style = icon.appearance(true, false);
+            assert_eq!(icon.displayed_percentage(true), None);
+            assert_eq!(
+                pixels_for(icon, style, 16, false),
+                pixels_for(icon, style, 16, true)
+            );
+        }
+        for number in [0, 5, 37, 100] {
+            let icon = mouse_icon(Value::reported(number));
+            let style = icon.appearance(true, false);
+            assert_eq!(icon.displayed_percentage(true), Some(number));
+            let plain = pixels_for(icon, style, 16, false).unwrap();
+            let numbered = pixels_for(icon, style, 16, true).unwrap();
+            assert_ne!(plain, numbered);
+        }
+    }
+
+    #[test]
+    fn centered_numerals_have_contrast_on_the_empty_track_and_full_fill() {
+        for number in [0, 100] {
+            let icon = mouse_icon(Value::reported(number));
+            let pixels = pixels_for(icon, icon.appearance(true, false), 16, true).unwrap();
+            let center = (10..14).flat_map(|y| (7..12).map(move |x| y * 16 + x));
+            assert!(
+                center
+                    .map(|index| pixels[index] >> 24)
+                    .any(|alpha| alpha < 128),
+                "the numeral should stand out at {number}%"
+            );
         }
     }
 }

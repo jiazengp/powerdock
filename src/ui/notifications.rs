@@ -143,11 +143,7 @@ impl App {
         }
     }
     pub(super) fn pump_notices(&mut self) {
-        self.notice_queue.pump(
-            self.host as usize,
-            self.config.reduce_motion,
-            &self.config.notifications,
-        );
+        self.notice_queue.pump(self.host as usize, &self.config);
         unsafe {
             if self.notice_queue.busy() {
                 SetTimer(self.host, TIMER_NOTICE, 200, None);

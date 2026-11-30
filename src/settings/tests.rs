@@ -25,6 +25,19 @@ fn device_kind_settings_default_to_auto_and_resolve_conflicting_aliases() {
 }
 
 #[test]
+fn battery_icon_numbers_are_opt_in_and_round_trip_in_settings() {
+    let mut settings: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert!(!settings.show_battery_percentage);
+    settings.show_battery_percentage = true;
+    let saved = serde_json::to_vec(&settings).unwrap();
+    assert!(
+        serde_json::from_slice::<Settings>(&saved)
+            .unwrap()
+            .show_battery_percentage
+    );
+}
+
+#[test]
 fn reader_registry_keeps_legacy_ids_and_disabled_reader_precedence() {
     use crate::battery::Source;
     let ids: std::collections::BTreeSet<_> =

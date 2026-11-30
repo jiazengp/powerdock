@@ -33,13 +33,14 @@ foreach($theme in @('light','dark')){
     if($page -eq 'notification'){
         $launchArguments+=@('--position',$position,'--transparency',[string]$scenario.Transparency)
     }
-    if($page -eq 'notification' -and $position -eq 'bottom-right'){
+    if($page -eq 'notification' -and ($position -eq 'bottom-right' -or $scenario.Transparency -eq 100)){
         $pixels = [byte[]]::new(64 * 64 * 4)
         for ($offset = 0; $offset -lt $pixels.Length; $offset += 4) {
             $pixels[$offset + 2] = 255
             $pixels[$offset + 3] = 255
         }
         $launchArguments += @('--device-icon', [Convert]::ToBase64String($pixels), '--device-type', 'Mouse')
+        if($scenario.Transparency -eq 100){$launchArguments += '--numbered-device-icon'}
     }
     if($page -eq 'notification' -and $theme -eq 'light'){$launchArguments+=@('--reduce-motion','--primary-monitor')}
     foreach($arg in $launchArguments){$start.ArgumentList.Add($arg)}
@@ -50,6 +51,9 @@ foreach($theme in @('light','dark')){
         $output=$stdout.GetAwaiter().GetResult();$errorText=$stderr.GetAwaiter().GetResult()
         if($page -eq 'notification'){Write-Output ($output.Trim())}
         if($process.ExitCode -ne 0 -or $output -notmatch 'WinUI (startup|navigation|charging|notification) passed'){throw "WinUI $theme $page startup failed ($($process.ExitCode)): $output $errorText"}
+        if($page -eq 'notification' -and $scenario.Transparency -eq 100 -and $output -notmatch 'Numbered icon backing: alpha=255'){
+            throw 'Fully transparent notification lost the numbered icon backing.'
+        }
         if($page -eq 'notification' -and $position -eq 'bottom-right'){
             if($output -notmatch 'Notification layout: [\d.]+ x ([\d.]+)' -or [double]$Matches[1] -le 80){
                 throw 'Long notification did not expand its compact layout.'

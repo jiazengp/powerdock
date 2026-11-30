@@ -27,6 +27,7 @@ private:
     winrt::Windows::UI::ViewManagement::UISettings::AdvancedEffectsEnabledChanged_revoker effectsChanged;
     winrt::Windows::UI::ViewManagement::UISettings::ColorValuesChanged_revoker colorsChanged;
     winrt::Microsoft::UI::Xaml::Media::SolidColorBrush backgroundBrush{nullptr}, foregroundBrush{nullptr}, accentBrush{nullptr};
+    winrt::Microsoft::UI::Xaml::Media::SolidColorBrush iconBackingBrush{nullptr};
     NotificationIcon deviceIcon;
     HWND hwnd{nullptr}, host{nullptr};
     DWORD parent{0};

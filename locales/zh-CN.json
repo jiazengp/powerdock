@@ -55,6 +55,8 @@
   "Seconds60": "60 秒",
   "Seconds120": "120 秒",
   "Accessibility": "辅助功能",
+  "ShowBatteryPercentage": "在电池图标内显示电量数字",
+  "ShowBatteryPercentageDescription": "在任务栏和弹窗的电池图标内显示设备报告的电量百分比。",
   "ReduceMotion": "减少动态效果",
   "ReduceMotionDescription": "仅关闭应用内的页面切换和充电提示动画。",
   "SystemAccessibility": "高对比度：%{contrast} · 系统文字缩放：%{scale}%",

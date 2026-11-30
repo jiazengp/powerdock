@@ -44,12 +44,14 @@ impl App {
             let number = self.number();
             let device = self.tray_device_icon(settings::now());
             let style = device.appearance(self.dark, high_contrast());
+            let show_percentage = self.config.show_battery_percentage;
+            let displayed = device.displayed_percentage(show_percentage);
             let key = format!(
-                "{number}:{}:{}:{size}:{:?}:{:?}",
+                "{}:{}:{size}:{:?}:{:?}:{displayed:?}",
                 style.foreground, style.fill, device.fill, device.kind
             );
             let new_icon = if add || key != self.icon_key {
-                Some(icon::create(device, style, size)?)
+                Some(icon::create(device, style, size, show_percentage)?)
             } else {
                 None
             };

@@ -17,6 +17,7 @@ const APP_ID: &str = "PowerDock.Native";
 pub const TEST_ICON: icon::DeviceIcon = icon::DeviceIcon {
     kind: Kind::Mouse,
     fill: Some(15),
+    percent: Some(15),
     charging: false,
 };
 
@@ -238,7 +239,8 @@ impl OverlayQueue {
     pub fn busy(&self) -> bool {
         self.active.is_some() || !self.pending.is_empty()
     }
-    pub fn pump(&mut self, host: usize, reduced: bool, prefs: &settings::NotificationPreferences) {
+    pub fn pump(&mut self, host: usize, config: &settings::Settings) {
+        let prefs = &config.notifications;
         if let Some(child) = &mut self.active {
             match child.try_wait() {
                 Ok(None) => return,
@@ -291,18 +293,22 @@ impl OverlayQueue {
                     "--transparency",
                     &prefs.transparency_percent.to_string(),
                 ]);
-                if let Ok(encoded) = icon::notification::encode(notice.icon) {
+                let show_percentage = config.show_battery_percentage;
+                if let Ok(encoded) = icon::notification::encode(notice.icon, show_percentage) {
                     command.args([
                         "--device-icon",
                         &encoded,
                         "--device-type",
                         &notice.device_type,
                     ]);
+                    if notice.icon.displayed_percentage(show_percentage).is_some() {
+                        command.arg("--numbered-device-icon");
+                    }
                 }
                 if prefs.monitor == settings::OverlayMonitor::Primary {
                     command.arg("--primary-monitor");
                 }
-                if reduced {
+                if config.reduce_motion {
                     command.arg("--reduce-motion");
                 }
                 if notice.sound {

@@ -33,12 +33,17 @@ void MainWindow::AdvanceNavigationSmoke()
             "startup explanation missing from tooltip");
         require(Automation::AutomationProperties::GetHelpText(self->MotionSwitch())==self->Text(L"ReduceMotionDescription"),
             "reduce-motion explanation missing from help text");
+        require(Automation::AutomationProperties::GetHelpText(self->BatteryPercentageSwitch())==self->Text(L"ShowBatteryPercentageDescription"),
+            "battery icon percentage explanation missing from help text");
         require(unbox_value<hstring>(ToolTipService::GetToolTip(self->ThresholdChoice()))==self->Text(L"ReminderDescription"),
             "default reminder explanation missing from tooltip");
         const auto original=self->latestState?self->latestState:Windows::Data::Json::JsonObject{};
         auto state=Windows::Data::Json::JsonObject::Parse(original.Stringify());
         auto notice=Windows::Data::Json::JsonObject::Parse(L"{\"style\":\"overlay\",\"position\":\"bottom_left\",\"duration_secs\":10,\"monitor\":\"primary\",\"transparency_percent\":45}");
         state.Insert(L"notification_preferences",notice);self->updating=true;self->UpdatePreferences(state);
+        require(!self->BatteryPercentageSwitch().IsOn(),"battery icon percentage did not default to off");
+        state.Insert(L"show_battery_percentage",JsonValue::CreateBooleanValue(true));self->UpdatePreferences(state);
+        require(self->BatteryPercentageSwitch().IsOn(),"battery icon percentage did not reach the settings switch");
         require(self->OverlayPreferencesPanel().Visibility()==Visibility::Visible,"overlay configuration hidden");
         require(self->OverlayPositionChoice().SelectedIndex()==3 && self->OverlayMonitorChoice().SelectedIndex()==1 && self->OverlayDurationChoice().SelectedIndex()==2,"overlay configuration values");
         require(self->OverlayTransparencySlider().Value()==45 && self->OverlayTransparencyValue().Text()==L"45%","background transparency setting/label");
@@ -100,6 +105,7 @@ void MainWindow::AdvanceNavigationSmoke()
             require(self->Root().Language()==language,"XAML language qualifier");
             require(self->LanguageChoice().SelectedIndex()==(english?2:1),"language selection drift");
             require(self->Text(L"NotificationOverlay")==(english?L"NVIDIA-style popup":L"NVIDIA 风格弹窗"),"NVIDIA popup style localization");
+            require(self->BatteryPercentageSwitch().Header().as<TextBlock>().Text()==self->Text(L"ShowBatteryPercentage"),"battery icon percentage switch localization");
             require(self->AboutPanel().Visibility()==Visibility::Visible,"language change reset settings tab");
             require(self->Format(L"NotificationBody",{{L"name",L"Mouse %{percent}"},{L"percent",L"15"}})==
                 (english?L"Mouse %{percent} is at 15%. Charge it soon.":L"Mouse %{percent} 电量 15%，请充电。"),"interpolation modified literal device name");

@@ -55,6 +55,8 @@
   "Seconds60": "60 seconds",
   "Seconds120": "120 seconds",
   "Accessibility": "Accessibility",
+  "ShowBatteryPercentage": "Show percentage in battery icons",
+  "ShowBatteryPercentageDescription": "Shows the reported battery percentage inside the taskbar and popup icons.",
   "ReduceMotion": "Reduce motion",
   "ReduceMotionDescription": "Turns off in-app page and charging animations.",
   "SystemAccessibility": "High contrast: %{contrast} · System text scale: %{scale}%",

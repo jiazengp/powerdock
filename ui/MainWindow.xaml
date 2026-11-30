@@ -148,6 +148,7 @@
                                 <ComboBoxItem Tag="loc:Seconds120" Content="120 seconds" />
                             </ComboBox>
                             <ToggleSwitch x:Name="StartupSwitch" Tag="loc:Startup" Header="Launch at sign-in" Toggled="StartupChanged" />
+                            <ToggleSwitch x:Name="BatteryPercentageSwitch" Tag="loc:ShowBatteryPercentage" Header="Show percentage in battery icons" Toggled="PreferenceToggled" />
                             <StackPanel Spacing="6">
                                 <TextBlock Tag="loc:Accessibility" Text="Accessibility" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                 <ToggleSwitch x:Name="MotionSwitch" Tag="loc:ReduceMotion" Header="Reduce motion" Toggled="PreferenceToggled" />
