@@ -18,6 +18,30 @@ namespace {
 constexpr float popupWidth=320.f, minimumHeight=80.f;
 constexpr int enterDurationMs=280, enterStaggerMs=110;
 constexpr int exitDurationMs=180, exitStaggerMs=80;
+
+RECT NotificationWorkArea(MONITORINFO const &monitor) {
+    auto work = monitor.rcWork;
+    auto const &screen = monitor.rcMonitor;
+    // An auto-hidden bar may still slide over the work area when revealed.
+    for (auto edge : {ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM}) {
+        APPBARDATA bar{sizeof(bar)};
+        bar.uEdge = edge;
+        bar.rc = screen;
+        const auto hwnd = reinterpret_cast<HWND>(SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar));
+        RECT bounds{};
+        if (!hwnd || !GetWindowRect(hwnd, &bounds))
+            continue;
+        const auto width = bounds.right - bounds.left;
+        const auto height = bounds.bottom - bounds.top;
+        switch (edge) {
+        case ABE_LEFT: work.left = std::max(work.left, screen.left + width); break;
+        case ABE_TOP: work.top = std::max(work.top, screen.top + height); break;
+        case ABE_RIGHT: work.right = std::min(work.right, screen.right - width); break;
+        case ABE_BOTTOM: work.bottom = std::min(work.bottom, screen.bottom - height); break;
+        }
+    }
+    return work;
+}
 }
 
 // DWM clearing/transparent brush pattern adapted from WinUIEx (MIT).
@@ -187,17 +211,20 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments) {
     MONITORINFO monitor{sizeof(monitor)};
     if (!GetMonitorInfoW(primary?MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY):MonitorFromWindow(GetForegroundWindow(),MONITOR_DEFAULTTONEAREST),&monitor))
         throw hresult_error(HRESULT_FROM_WIN32(GetLastError()));
-    const auto &screen=monitor.rcMonitor;
-    SetWindowPos(hwnd,nullptr,screen.left,screen.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+    const auto work = NotificationWorkArea(monitor);
+    const auto availableHeight = work.bottom - work.top;
+    if (work.right <= work.left || availableHeight <= 0)
+        throw hresult_error(E_FAIL, L"The notification monitor has no usable work area");
+    SetWindowPos(hwnd,nullptr,work.left,work.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
     const double scale=GetDpiForWindow(hwnd)/96.;
-    const auto width=std::min<LONG>(static_cast<int>(popupWidth*scale),screen.right-screen.left);
+    const auto width=std::min(static_cast<LONG>(popupWidth*scale),work.right-work.left);
     const auto logicalWidth=static_cast<float>(width/scale);
     viewport.Measure({logicalWidth,std::numeric_limits<float>::infinity()});
     const auto height=std::clamp(viewport.DesiredSize().Height,minimumHeight,400.f);
-    const auto physicalHeight=static_cast<int>(std::ceil(height*scale));
-    const auto verticalMargin=static_cast<int>(std::round(16*scale));
+    const auto physicalHeight = std::min(static_cast<LONG>(std::ceil(height * scale)), availableHeight);
+    const auto verticalMargin = std::min(std::lround(16 * scale), availableHeight - physicalHeight);
     Media::RectangleGeometry clip;
-    clip.Rect({0,0,logicalWidth,height});viewport.Clip(clip);
+    clip.Rect({0,0,logicalWidth,std::min(height,static_cast<float>(physicalHeight/scale))});viewport.Clip(clip);
     offscreen=(left?-1.f:1.f)*(logicalWidth+2);
     Hosting::ElementCompositionPreview::SetIsTranslationEnabled(backplate,true);
     Hosting::ElementCompositionPreview::SetIsTranslationEnabled(face,true);
@@ -224,20 +251,23 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments) {
         faceVisual.Properties().InsertVector3(L"Translation",{initial,0,0});
         SetRevealTracking(false);
     }
-    window.AppWindow().MoveAndResize({left?screen.left:screen.right-width,bottom?screen.bottom-physicalHeight-verticalMargin:screen.top+verticalMargin,width,physicalHeight});
+    window.AppWindow().MoveAndResize({left?work.left:work.right-width,bottom?work.bottom-physicalHeight-verticalMargin:work.top+verticalMargin,width,physicalHeight});
     if(smoke) {
         RECT actual{};
+        auto const &available = monitor.rcWork;
         if(!GetWindowRect(hwnd,&actual) ||
-           (left?actual.left!=screen.left:actual.right!=screen.right) ||
-           (bottom?actual.bottom!=screen.bottom-verticalMargin:actual.top!=screen.top+verticalMargin)) {
-            std::fputs("Notification horizontal edge or vertical margin is incorrect\n",stderr);Close(false);
+           actual.left < available.left || actual.top < available.top ||
+           actual.right > available.right || actual.bottom > available.bottom ||
+           (left?actual.left!=work.left:actual.right!=work.right) ||
+           (bottom?actual.bottom!=work.bottom-verticalMargin:actual.top!=work.top+verticalMargin)) {
+            std::fputs("Notification is outside the work area or misaligned\n",stderr);Close(false);
         }
         for(const auto radius:{backplate.CornerRadius(),face.CornerRadius()}) {
             if(radius.TopLeft!=0 || radius.TopRight!=0 || radius.BottomLeft!=0 || radius.BottomRight!=0) {
                 std::fputs("Notification corners are not square\n",stderr);Close(false);
             }
         }
-        std::fprintf(stdout,"Notification edge alignment: %s-%s, horizontal_gap=0, vertical_gap=%d px (16 DIP), square=1\n",
+        std::fprintf(stdout,"Notification work area alignment: %s-%s, horizontal_gap=0, vertical_gap=%ld px, square=1\n",
             bottom?"bottom":"top",left?"left":"right",verticalMargin);
     }
 
