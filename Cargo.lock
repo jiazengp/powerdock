@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "powerdock"
-version = "0.3.0-preview.5"
+version = "0.3.0-preview.6"
 dependencies = [
  "async-channel",
  "base64",
