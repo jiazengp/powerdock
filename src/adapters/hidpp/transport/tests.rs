@@ -59,16 +59,43 @@ fn matching_requires_verified_vendor_collection_and_exact_short_long_lengths() {
 #[test]
 fn bad_metadata_and_ambiguous_routes_never_open_hardware() {
     let generation = Arc::new(AtomicU64::new(1));
+    let deadline = Instant::now() + Duration::from_secs(1);
     for endpoints in [
         vec![],
         vec![metadata(3, 20)],
         vec![metadata(1, 7), metadata(1, 7)],
     ] {
-        assert!(open(&endpoints, generation.clone(), 1).is_err());
+        assert!(open(&endpoints, generation.clone(), 1, &generation, 1, deadline).is_err());
     }
     let mut separate = metadata(2, 20);
     separate.container = Some("another receiver".into());
-    assert!(open(&[metadata(1, 7), separate], generation, 1).is_err());
+    assert!(
+        open(
+            &[metadata(1, 7), separate],
+            generation.clone(),
+            1,
+            &generation,
+            1,
+            deadline
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn obsolete_request_and_expired_budget_stop_opening_a_qualified_collection() {
+    let lease_generation = Arc::new(AtomicU64::new(1));
+    let request_generation = AtomicU64::new(2);
+    let endpoints = [metadata(1, 7)];
+    let later = Instant::now() + Duration::from_secs(1);
+    assert!(matches!(
+        open(&endpoints, lease_generation.clone(), 1, &request_generation, 1, later),
+        Err(error) if error.starts_with("cancelled:")
+    ));
+    assert!(matches!(
+        open(&endpoints, lease_generation, 1, &request_generation, 2, Instant::now()),
+        Err(error) if error.starts_with("timeout:")
+    ));
 }
 #[test]
 fn retired_and_previous_generation_callbacks_cannot_supply_a_late_reply() {

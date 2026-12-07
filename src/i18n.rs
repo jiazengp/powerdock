@@ -74,6 +74,18 @@ pub fn status(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn vendor_source_translates_inside_the_selected_device_status() {
+        let source = crate::battery::Source::VendorHidStatus;
+        let status = format!("充电状态未知 · {}", source.label());
+        let keys: Vec<_> = status.split(" · ").map(super::status_key).collect();
+        assert_eq!(keys, [Some("Status004"), Some("StatusVendorHidSource")]);
+        assert_eq!(
+            rust_i18n::t!("StatusVendorHidSource", locale = "en-US"),
+            "HID battery status (experimental)"
+        );
+    }
+
+    #[test]
     fn steelseries_source_is_reachable_through_status_translation() {
         assert_eq!(
             super::status_key(crate::battery::Source::SteelSeries.label()),

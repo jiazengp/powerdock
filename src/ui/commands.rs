@@ -95,15 +95,7 @@ impl App {
                     );
                 }
                 let mut next = self.config.clone();
-                if enabled {
-                    next.providers.disabled_profiles.remove(&profile);
-                    if experimental {
-                        next.providers.enabled_experimental.insert(profile);
-                    }
-                } else {
-                    next.providers.disabled_profiles.insert(profile);
-                    next.providers.enabled_experimental.remove(&profile);
-                }
+                next.providers.set_profile(profile, enabled);
                 self.configure_providers(next)
             }
             Operation::Status {} => {

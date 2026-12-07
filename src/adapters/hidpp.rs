@@ -12,7 +12,7 @@ use crate::{
     battery::{self, Kind, Reading},
     identity::Evidence,
 };
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 pub const RECEIVER_PAUSED: &str = "unsupported: HID++ receiver slots require verified pairing-replacement identity; automatic monitoring is paused";
 
@@ -22,34 +22,71 @@ pub struct Device {
     pub name: String,
     pub container: Option<String>,
     pub kind: Kind,
-    group: String,
-    slot: u8,
-    receiver: bool,
+    route: Arc<CollectionGroup>,
+    #[cfg(test)]
+    slot: Option<tests::unifying::SlotBinding>,
+}
+
+#[derive(PartialEq, Eq)]
+struct CollectionGroup {
+    key: String,
     endpoints: Vec<device::Device>,
 }
+
+impl CollectionGroup {
+    fn matches_interface(&self, interfaces: &[String]) -> bool {
+        self.endpoints
+            .iter()
+            .any(|d| device::matches_interface_path(&d.path, interfaces))
+    }
+}
+
+/// A receiver is a set of HID collections. Paired peripherals require live
+/// evidence before they can become separate monitoring targets.
+pub(crate) struct Receiver {
+    route: Arc<CollectionGroup>,
+}
+
+impl Receiver {
+    pub(crate) fn unifying_inventory_candidate(&self) -> bool {
+        matches!(self.route.endpoints.as_slice(), [short, long]
+            if short.product_id == 0xc52b
+                && long.product_id == 0xc52b
+                && short.usage == 1
+                && long.usage == 2
+                && short.container == long.container
+                && short.container.as_deref().is_some_and(|id| !id.is_empty() && super::system::peripheral_container(id)))
+    }
+
+    pub(crate) fn matches_interface(&self, interfaces: &[String]) -> bool {
+        self.route.matches_interface(interfaces)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Inventory {
+    pub(crate) direct: Vec<Device>,
+    pub(crate) receivers: Vec<Receiver>,
+}
+
+const DIRECT_INDEX: u8 = 0xff;
+
 impl fmt::Debug for Device {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("HidppDevice")
-            .field("id", &self.id)
-            .field("slot", &self.slot)
-            .field("receiver", &self.receiver)
-            .finish()
+        f.debug_struct("HidppDevice").field("id", &self.id).finish()
     }
 }
 impl Device {
     pub fn gate_key(&self) -> String {
-        self.group.clone()
-    }
-    pub fn is_receiver(&self) -> bool {
-        self.receiver
-    }
-    pub fn monitor_eligible(&self) -> bool {
-        !self.is_receiver()
+        self.route.key.clone()
     }
     pub fn matches_interface(&self, interfaces: &[String]) -> bool {
-        self.endpoints
-            .iter()
-            .any(|d| device::matches_interface_path(&d.path, interfaces))
+        self.route.matches_interface(interfaces)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_unifying_slot(&self) -> bool {
+        self.slot.is_some()
     }
 }
 pub(crate) fn eligible_collection(d: &device::Device) -> bool {
@@ -61,7 +98,7 @@ pub(crate) fn eligible_collection(d: &device::Device) -> bool {
         )
 }
 /// Metadata only: no device opens, ping, register reads, or output reports.
-pub fn enumerate_from(interfaces: &[device::Device]) -> Vec<Device> {
+pub(crate) fn enumerate_from(interfaces: &[device::Device]) -> Inventory {
     let mut groups: BTreeMap<String, Vec<device::Device>> = BTreeMap::new();
     for d in interfaces.iter().filter(|d| eligible_collection(d)) {
         let route = d
@@ -71,7 +108,7 @@ pub fn enumerate_from(interfaces: &[device::Device]) -> Vec<Device> {
         let key = battery::key("hidpp-gate", &format!("{}:{:04x}", route, d.product_id));
         groups.entry(key).or_default().push(d.clone());
     }
-    let mut devices = Vec::new();
+    let mut inventory = Inventory::default();
     for (group, mut endpoints) in groups {
         endpoints.sort_by(|a, b| a.usage.cmp(&b.usage).then_with(|| a.path.cmp(&b.path)));
         if endpoints.len() > 2
@@ -82,28 +119,35 @@ pub fn enumerate_from(interfaces: &[device::Device]) -> Vec<Device> {
             continue;
         }
         let first = &endpoints[0];
-        let receiver =
-            openlogi_device_registry::receiver::find_receiver(first.vendor_id, first.product_id)
-                .is_some();
-        let slots: &[u8] = if receiver {
-            &[1, 2, 3, 4, 5, 6]
-        } else {
-            &[0xff]
-        };
-        for &slot in slots {
-            devices.push(Device {
-                id: battery::key("hidpp-route", &format!("{group}:{slot}")),
-                name: first.product.chars().take(64).collect(),
-                container: first.container.clone(),
-                kind: Kind::Other,
-                group: group.clone(),
-                slot,
-                receiver,
-                endpoints: endpoints.clone(),
+        if openlogi_device_registry::receiver::find_receiver(first.vendor_id, first.product_id)
+            .is_some()
+        {
+            inventory.receivers.push(Receiver {
+                route: Arc::new(CollectionGroup {
+                    key: group,
+                    endpoints,
+                }),
             });
+            continue;
         }
+        inventory.direct.push(Device {
+            id: route_id(&group, DIRECT_INDEX),
+            name: first.product.chars().take(64).collect(),
+            container: first.container.clone(),
+            kind: Kind::Other,
+            #[cfg(test)]
+            slot: None,
+            route: Arc::new(CollectionGroup {
+                key: group,
+                endpoints,
+            }),
+        });
     }
-    devices
+    inventory
+}
+
+fn route_id(group: &str, index: u8) -> String {
+    battery::key("hidpp-route", &format!("{group}:{index}"))
 }
 
 pub struct Observation {

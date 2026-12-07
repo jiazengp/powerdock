@@ -1,5 +1,5 @@
 //! Negotiated HID++ feature capabilities, identity and battery precision.
-use super::{Device, Observation};
+use super::Observation;
 use crate::{
     battery::{self, Kind, Level, Power, Reading, Value},
     identity::Evidence,
@@ -123,15 +123,23 @@ impl CachedDevice {
             battery,
         })
     }
-    pub(super) async fn read(&self, device: &Device) -> Result<Observation, String> {
-        let identity = if let Some((feature, version)) = &self.info {
-            let info = feature.get_device_info().await.map_err(feature_error)?;
-            unit_identity(*version, info.unit_id, info.model_id)
-                .unwrap_or_else(|| Evidence::Route(device.id.clone()))
-        } else {
-            Evidence::Route(device.id.clone())
+    pub(super) async fn read(&self, route_id: &str) -> Result<Observation, String> {
+        let identity = self
+            .read_unit()
+            .await?
+            .map_or_else(|| Evidence::Route(route_id.into()), UnitInfo::evidence);
+        let reading = self.read_battery().await?;
+        Ok(Observation { reading, identity })
+    }
+    pub(super) async fn read_unit(&self) -> Result<Option<UnitInfo>, String> {
+        let Some((feature, version)) = &self.info else {
+            return Ok(None);
         };
-        let reading = match &self.battery {
+        let info = feature.get_device_info().await.map_err(feature_error)?;
+        Ok(UnitInfo::new(*version, info.unit_id, info.model_id))
+    }
+    pub(super) async fn read_battery(&self) -> Result<Reading, String> {
+        Ok(match &self.battery {
             BatterySource::Unified {
                 feature,
                 capability,
@@ -151,8 +159,7 @@ impl CachedDevice {
                     .map_err(feature_error)?,
                 self.kind,
             ),
-        };
-        Ok(Observation { reading, identity })
+        })
     }
 }
 fn kind(value: DeviceType) -> Kind {
@@ -164,19 +171,31 @@ fn kind(value: DeviceType) -> Kind {
         _ => Kind::Other,
     }
 }
-fn unit_identity(version: u8, unit: [u8; 4], mut models: [u16; 3]) -> Option<Evidence> {
-    if version < 1
-        || unit == [0; 4]
-        || unit == [255; 4]
-        || models.iter().all(|m| matches!(*m, 0 | 0xffff))
-    {
-        return None;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct UnitInfo {
+    pub(super) id: [u8; 4],
+    pub(super) models: [u16; 3],
+}
+
+impl UnitInfo {
+    pub(super) fn new(version: u8, id: [u8; 4], mut models: [u16; 3]) -> Option<Self> {
+        if version < 1
+            || id == [0; 4]
+            || id == [255; 4]
+            || models.iter().all(|m| matches!(*m, 0 | 0xffff))
+        {
+            return None;
+        }
+        models.sort_unstable();
+        Some(Self { id, models })
     }
-    models.sort_unstable();
-    Some(Evidence::Unit(battery::key(
-        "logitech-unit",
-        &format!("{unit:02x?}:{models:04x?}"),
-    )))
+
+    pub(super) fn evidence(self) -> Evidence {
+        Evidence::Unit(battery::key(
+            "logitech-unit",
+            &format!("{:02x?}:{:04x?}", self.id, self.models),
+        ))
+    }
 }
 fn map_unified(cap: &BatteryCapabilities, info: BatteryInfo, kind: Kind) -> Reading {
     let power = match info.status {

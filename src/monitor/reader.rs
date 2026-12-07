@@ -22,6 +22,7 @@ pub(super) struct Reader {
     hidpp_identity: Option<Evidence>,
     hidpp_session: Option<hidpp::Session>,
     session: Option<mchose::Session>,
+    vendor_status: Option<vendor_status::Session>,
     #[cfg(test)]
     script: Option<Script>,
     apartment: Apartment,
@@ -31,6 +32,7 @@ impl Reader {
         let apartment = Apartment(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
         Self {
             session: None,
+            vendor_status: None,
             hidpp_session: None,
             hidpp_identity: None,
             link: system::Link::default(),
@@ -46,6 +48,7 @@ impl Reader {
     ) -> Self {
         Self {
             session: None,
+            vendor_status: None,
             hidpp_session: None,
             hidpp_identity: None,
             link: system::Link::default(),
@@ -61,6 +64,23 @@ impl Reader {
     pub(super) fn clear_sessions(&mut self) {
         self.session = None;
         self.hidpp_session = None;
+        self.vendor_status = None;
+    }
+
+    pub(super) fn has_vendor_subscription(&self, target: &Target) -> bool {
+        matches!(target, Target::VendorStatus(_)) && self.vendor_status.is_some()
+    }
+
+    pub(super) fn vendor_invalid_until(&self) -> Option<std::time::Instant> {
+        self.vendor_status.as_ref()?.invalid_until()
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_vendor_subscription(session: vendor_status::Session) -> Self {
+        Self {
+            vendor_status: Some(session),
+            ..Self::new()
+        }
     }
     pub(super) fn read(
         &mut self,
@@ -78,6 +98,32 @@ impl Reader {
             return script(sample, epoch, expected);
         }
         match target {
+            Target::VendorStatus(endpoint) => {
+                if self.vendor_status.is_none() {
+                    let wake = self.link.wake.clone().ok_or_else(|| {
+                        ReadError::from_status(
+                            Failure::Unsupported,
+                            "StatusVendorHidEndpointChanged",
+                        )
+                    })?;
+                    self.vendor_status = Some(vendor_status::Session::open(
+                        endpoint, epoch, expected, wake,
+                    )?);
+                }
+                self.link.subscribed = true;
+                let observation = self
+                    .vendor_status
+                    .as_ref()
+                    .ok_or_else(|| {
+                        ReadError::from_status(
+                            Failure::Unsupported,
+                            "StatusVendorHidEndpointChanged",
+                        )
+                    })?
+                    .observation()?;
+                sample.value_observation = Some(observation.observed);
+                Ok(observation.reading)
+            }
             Target::SteelSeries(t) => {
                 let result = if policy.source(Source::SteelSeries) {
                     steelseries::query(
@@ -139,6 +185,22 @@ impl Reader {
                         }
                         observation.reading
                     });
+                }
+                #[cfg(test)]
+                if t.device.is_unifying_slot() {
+                    // A slot has live Unit evidence on each successful read.
+                    // Do not reuse a cached Unit or a receiver-wide fallback.
+                    self.hidpp_identity = None;
+                    if result.is_err() {
+                        sample.identity = Evidence::Unverified;
+                    }
+                    if result
+                        .as_ref()
+                        .is_err_and(|error| error.starts_with("disconnected:"))
+                    {
+                        sample.connection = Some(false);
+                    }
+                    return result.map_err(ReadError::from);
                 }
                 self.fallback(
                     result.map_err(ReadError::from),

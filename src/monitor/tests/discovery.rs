@@ -303,7 +303,7 @@ fn hidpp_sources_reuse_os_actor_capacity_and_leave_receiver_slots_closed() {
     let interfaces: Vec<_> = (0..8)
         .map(|i| hidpp_interface(&format!("physical-{i}"), 0xb001))
         .collect();
-    attach_hidpp(&mut targets, hidpp::enumerate_from(&interfaces));
+    attach_hidpp(&mut targets, hidpp::enumerate_from(&interfaces).direct);
     prioritize_targets(&mut targets, &settings::ProviderPreferences::default());
     assert_eq!(targets.len(), 8);
     for target in &targets {
@@ -312,12 +312,17 @@ fn hidpp_sources_reuse_os_actor_capacity_and_leave_receiver_slots_closed() {
         assert!(target.sources().contains(&Source::Windows));
         assert!(metadata_wake(target, &None));
     }
-    let mut receiver = vec![Target::Windows(system::Peripheral::test_paired(
-        "receiver", true,
-    ))];
-    let candidates = hidpp::enumerate_from(&[hidpp_interface("receiver", 0xc52b)]);
-    assert_eq!(candidates.len(), 6);
-    attach_hidpp(&mut receiver, candidates);
+    let mut enabled = settings::ProviderPreferences::default();
+    enabled
+        .enabled_experimental
+        .insert(settings::Profile::LogitechHidppExperimental);
+    let receiver = assemble_targets(
+        &[hidpp_interface("receiver", 0xc52b)],
+        vec![system::Peripheral::test_paired("receiver", true)],
+        |_, _| Vec::new(),
+        Vec::new(),
+        &enabled,
+    );
     assert_eq!(receiver.len(), 1);
     assert!(matches!(receiver[0], Target::Windows(_)));
 }
@@ -327,14 +332,14 @@ fn hidpp_hotplug_retains_route_key_but_rebuilds_replaced_collection() {
     let mut targets = Vec::new();
     attach_hidpp(
         &mut targets,
-        hidpp::enumerate_from(std::slice::from_ref(&interface)),
+        hidpp::enumerate_from(std::slice::from_ref(&interface)).direct,
     );
     assert!(targets[0].matches_interface(&["SYNTHETIC-HID-one".into()]));
     assert!(!targets[0].matches_interface(&["unrelated".into()]));
     let mut replacement = interface;
     replacement.path = "new-hid-path".encode_utf16().chain(Some(0)).collect();
     let mut next = Vec::new();
-    attach_hidpp(&mut next, hidpp::enumerate_from(&[replacement]));
+    attach_hidpp(&mut next, hidpp::enumerate_from(&[replacement]).direct);
     assert_eq!(targets[0].id(), next[0].id());
     assert!(targets[0] != next[0]);
 }

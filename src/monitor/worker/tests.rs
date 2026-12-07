@@ -183,11 +183,14 @@ struct Fixture {
 }
 impl Fixture {
     fn new(targets: &[Target]) -> Self {
-        let (events, started) = mpsc::channel();
         let mut policy = settings::ProviderPreferences::default();
         policy
             .enabled_experimental
             .insert(settings::Profile::HidStandardExperimental);
+        Self::with_policy(targets, policy)
+    }
+    fn with_policy(targets: &[Target], policy: settings::ProviderPreferences) -> Self {
+        let (events, started) = mpsc::channel();
         let fixture = Self {
             publisher: Publisher {
                 latest: Arc::new(Mutex::new(None)),

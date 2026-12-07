@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn a_buffered_vendor_report_is_published_while_all_io_lanes_are_occupied() {
+    let protocol = vendor_status::Protocol::RapooVt9Pro1k;
+    let metadata = vendor_status::tests::endpoint(protocol, "buffered");
+    let target = Target::VendorStatus(vendor_status::Endpoint { metadata, protocol });
+    let mut policy = settings::ProviderPreferences::default();
+    policy
+        .enabled_experimental
+        .insert(settings::Profile::RapooVt9Pro1kExperimental);
+    let fixture = Fixture::with_policy(std::slice::from_ref(&target), policy);
+    let epoch = AtomicU64::new(1);
+    let stopped = AtomicBool::new(false);
+    let occupied: Vec<_> = (0..MAX_PARALLEL_QUERIES)
+        .map(|i| {
+            fixture
+                .gate
+                .acquire(
+                    &format!("occupied-{i}"),
+                    &epoch,
+                    1,
+                    &stopped,
+                    Instant::now() + WAIT,
+                )
+                .unwrap()
+        })
+        .collect();
+    let worker = Worker::start(
+        target.clone(),
+        fixture.publisher.clone(),
+        fixture.controls.clone(),
+        fixture.gate.clone(),
+        None,
+        false,
+        move || {
+            let session = vendor_status::Session::with_test_report(
+                protocol,
+                &[0xbb, 0xb0, 0x42, 0x40, 6, 1, 37],
+            );
+            Reader::with_vendor_subscription(session)
+        },
+    );
+    fixture.expect_percent(&target.id(), 37);
+    assert_eq!(fixture.gate.queued_waiters(), 0);
+    drop((worker, occupied));
+    fixture.expect_idle();
+}
+
+#[test]
 fn real_workers_cap_parallel_reads_and_release_capacity() {
     let targets: Vec<_> = (0..6)
         .map(|i| target(&format!("unit-{i}"), "synthetic"))

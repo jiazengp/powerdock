@@ -165,6 +165,10 @@ fn steelseries_ambiguity_cannot_be_reported_as_eligible() {
     let ambiguous = inventory_with(&[a, b], reply(p), |_| Ok(None));
     for i in 0..2 {
         assert_eq!(reason(&ambiguous, i, 0), "ambiguous_collections");
+        assert_eq!(
+            ambiguous["interfaces"][i]["protocol_fingerprint"],
+            json!({"row_id":"steelseries_aerox_1890","reason":"matched"})
+        );
     }
 }
 
@@ -181,6 +185,29 @@ fn hidpp_receiver_pause_and_ambiguous_routes_use_real_grouping() {
         .insert(Profile::LogitechHidppExperimental);
     let report = inventory_with(std::slice::from_ref(&d), reply(p.clone()), |_| Ok(None));
     assert_eq!(reason(&report, 0, 0), "receiver_identity_unverified");
+    assert!(
+        report["interfaces"][0]
+            .get("protocol_fingerprint")
+            .is_none()
+    );
+    let long = Device {
+        path: "separate-long\0".encode_utf16().collect(),
+        usage: 2,
+        input_bytes: 20,
+        output_bytes: 20,
+        ..d.clone()
+    };
+    let report = inventory_with(&[d.clone(), long], reply(p.clone()), |_| Ok(None));
+    for item in report["interfaces"].as_array().unwrap() {
+        assert_eq!(
+            item["assessments"][0]["reason"],
+            "receiver_identity_unverified"
+        );
+        assert_eq!(
+            item["assessments"][0]["receiver_inventory_candidate"],
+            "unifying_c52b"
+        );
+    }
     let mut duplicate = d.clone();
     duplicate.path = "another\0".encode_utf16().collect();
     let report = inventory_with(&[d, duplicate], reply(p), |_| Ok(None));
@@ -200,6 +227,10 @@ fn inventory_redacts_identifiers_and_keeps_legacy_fields_without_claiming_reads(
     assert_eq!(report["policy"]["configuration_generation"], 7);
     assert_eq!(report["interfaces"][0]["compiled_profile"], "mchose_mouse");
     assert_eq!(
+        report["interfaces"][0]["protocol_fingerprint"],
+        json!({"row_id":"mchose_a7_4031","reason":"matched"})
+    );
+    assert_eq!(
         report["interfaces"][0]["qualification"],
         "known_protocol_fingerprint"
     );
@@ -207,6 +238,83 @@ fn inventory_redacts_identifiers_and_keeps_legacy_fields_without_claiming_reads(
         report["interfaces"][0]["assessments"][0]["hardware_verification"],
         "not_checked"
     );
+}
+
+#[test]
+fn inventory_explains_fingerprint_rejections_without_changing_qualification() {
+    let a7 = mouse(0x4031, true);
+    let g75 = Device {
+        product_id: 0x3016,
+        usage_page: 0xff00,
+        input_bytes: 8,
+        output_bytes: 0,
+        feature_bytes: 519,
+        ..a7.clone()
+    };
+    let steelseries = Device {
+        path: "private-device-path&mi_02\0".encode_utf16().collect(),
+        ..steelseries::tests::interface("private-container", 0x1890)
+    };
+    let a7_row = Some("mchose_a7_4031");
+    for (device, row_id, mismatch) in [
+        (
+            Device {
+                product_id: 0xffff,
+                ..a7.clone()
+            },
+            None,
+            "pid_mismatch",
+        ),
+        (
+            Device {
+                usage_page: 1,
+                ..a7.clone()
+            },
+            a7_row,
+            "usage_page_mismatch",
+        ),
+        (
+            Device {
+                usage: 2,
+                ..a7.clone()
+            },
+            a7_row,
+            "usage_mismatch",
+        ),
+        (
+            Device {
+                input_bytes: 65,
+                ..a7.clone()
+            },
+            a7_row,
+            "input_length_mismatch",
+        ),
+        (
+            Device {
+                output_bytes: 65,
+                ..a7
+            },
+            a7_row,
+            "output_length_mismatch",
+        ),
+        (g75, Some("mchose_g75_usb_3016"), "feature_length_mismatch"),
+        (
+            steelseries,
+            Some("steelseries_aerox_1890"),
+            "interface_mismatch",
+        ),
+    ] {
+        let report = inventory_with(&[device], reply(ProviderPreferences::default()), |_| {
+            Ok(Some(true))
+        });
+        let interface = &report["interfaces"][0];
+        assert_eq!(interface["protocol_fingerprint"]["row_id"].as_str(), row_id);
+        assert_eq!(interface["protocol_fingerprint"]["reason"], mismatch);
+        assert!(interface["compiled_profile"].is_null());
+        assert_eq!(interface["qualification"], "unclassified");
+        assert_eq!(interface["assessments"][0]["reader"], "hid_standard");
+        assert!(!report.to_string().contains("private-"));
+    }
 }
 
 #[test]
@@ -242,5 +350,71 @@ fn disabling_primary_keeps_standard_descriptor_and_policy_independent() {
             report["interfaces"][0]["assessments"][1]["configured_enabled"],
             true
         );
+    }
+}
+
+#[test]
+fn a_descriptor_hint_grants_no_reader_qualification() {
+    let exact = vendor_status::tests::endpoint(vendor_status::Protocol::RapooVt9Pro1k, "exact");
+    // Give the unsupported Dovetek Sparrow 98 receiver a synthetic similar descriptor.
+    let similar = Device {
+        vendor_id: 0x258a,
+        product_id: 0x0150,
+        ..exact.clone()
+    };
+    let missing_container = Device {
+        container: None,
+        ..exact.clone()
+    };
+    let report = inventory_with(
+        &[exact, similar, missing_container],
+        reply(ProviderPreferences::default()),
+        |_| Ok(None),
+    );
+    assert_eq!(report["battery_protocol_queried"], false);
+    assert_eq!(reason(&report, 0, 0), "experimental_opt_in_required");
+    let hint = &report["interfaces"][1];
+    assert_eq!(hint["protocol_candidates"]["basis"], "descriptor_shape");
+    assert_eq!(
+        hint["protocol_candidates"]["rows"],
+        json!(["rapoo_vt9_pro_1k_185a"])
+    );
+    assert_eq!(hint["qualification"], "unclassified");
+    assert!(hint["compiled_profile"].is_null());
+    assert_eq!(hint["assessments"][0]["reader"], "hid_standard");
+    assert_eq!(reason(&report, 2, 0), "receiver_container_unverified");
+}
+
+#[test]
+fn documented_wired_endpoints_report_the_missing_transport_proof() {
+    let metadata = [
+        Device {
+            product_id: 0x4400,
+            usage: 0x000e,
+            input_bytes: 32,
+            output_bytes: 32,
+            ..vendor_status::tests::endpoint(vendor_status::Protocol::RapooVt9Pro1k, "wired")
+        },
+        Device {
+            product_id: 0x026e,
+            ..vendor_status::tests::endpoint(vendor_status::Protocol::X23ProReceiver, "wired")
+        },
+    ];
+    let report = inventory_with(&metadata, reply(ProviderPreferences::default()), |_| {
+        Ok(None)
+    });
+    for (index, row) in ["rapoo_vt9_air_usb_4400", "eweadn_x23_pro_usb_026e"]
+        .into_iter()
+        .enumerate()
+    {
+        let item = &report["interfaces"][index];
+        assert_eq!(
+            item["protocol_candidates"],
+            json!({
+                "basis":"known_device","reason":"transport_unverified","rows":[row]
+            })
+        );
+        assert_eq!(item["qualification"], "unclassified");
+        assert_eq!(item["assessments"][0]["reader"], "hid_standard");
     }
 }

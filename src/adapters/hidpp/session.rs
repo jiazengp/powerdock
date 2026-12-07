@@ -1,6 +1,6 @@
 //! Lazy receiver registry and generation-fenced transactions.
 use super::features::{CachedDevice, channel_error};
-use super::{Device, Observation, RECEIVER_PAUSED, eligible_collection};
+use super::{CollectionGroup, DIRECT_INDEX, Device, Observation, eligible_collection};
 use hidpp::channel::HidppChannel;
 use std::{
     collections::BTreeMap,
@@ -15,7 +15,8 @@ use std::{
 const TRANSACTION_BUDGET: Duration = Duration::from_secs(3);
 const REGISTRY_LIMIT: usize = 16;
 
-struct SharedReceiver {
+pub(super) struct SharedReceiver {
+    route: Arc<CollectionGroup>,
     state: Mutex<State>,
 }
 #[derive(Default)]
@@ -32,17 +33,9 @@ impl State {
     }
 }
 static RECEIVERS: OnceLock<Mutex<BTreeMap<String, Weak<SharedReceiver>>>> = OnceLock::new();
-pub struct Session {
-    device: Device,
-    shared: Arc<SharedReceiver>,
-}
-impl Session {
-    /// Lazy metadata/session acquisition. No hardware is queried here.
-    pub fn open(device: &Device) -> Result<Self, String> {
-        if !device.monitor_eligible() {
-            return Err(RECEIVER_PAUSED.into());
-        }
-        if device.endpoints.is_empty() || device.endpoints.iter().any(|d| !eligible_collection(d)) {
+impl SharedReceiver {
+    fn register(route: Arc<CollectionGroup>) -> Result<Arc<Self>, String> {
+        if route.endpoints.is_empty() || route.endpoints.iter().any(|d| !eligible_collection(d)) {
             return Err("unsupported: HID++ collection".into());
         }
         let mut registry = RECEIVERS
@@ -50,28 +43,78 @@ impl Session {
             .lock()
             .map_err(|_| "busy: HID++ registry")?;
         registry.retain(|_, weak| weak.strong_count() > 0);
-        let shared = if let Some(shared) = registry.get(&device.group).and_then(Weak::upgrade) {
-            shared
-        } else {
-            if registry.len() >= REGISTRY_LIMIT {
-                return Err("budget_deferred: HID++ receiver registry".into());
+        if let Some(shared) = registry.get(&route.key).and_then(Weak::upgrade) {
+            if shared.route != route {
+                return Err("busy: previous HID++ collection session still active".into());
             }
-            let shared = Arc::new(SharedReceiver {
-                state: Mutex::new(State::default()),
-            });
-            registry.insert(device.group.clone(), Arc::downgrade(&shared));
-            shared
-        };
-        Ok(Self {
-            device: device.clone(),
-            shared,
-        })
+            return Ok(shared);
+        }
+        if registry.len() >= REGISTRY_LIMIT {
+            return Err("budget_deferred: HID++ receiver registry".into());
+        }
+        let shared = Arc::new(Self {
+            route,
+            state: Mutex::new(State::default()),
+        });
+        registry.insert(shared.route.key.clone(), Arc::downgrade(&shared));
+        Ok(shared)
     }
-    pub fn query(&self, generation: &AtomicU64, expected: u64) -> Result<Observation, String> {
-        let deadline = Instant::now() + TRANSACTION_BUDGET;
+
+    #[cfg(test)]
+    pub(super) fn open_unifying(receiver: &super::Receiver) -> Result<Arc<Self>, String> {
+        if !receiver.unifying_inventory_candidate() {
+            return Err("unsupported: Unifying acceptance requires a qualified C52B".into());
+        }
+        Self::register(receiver.route.clone())
+    }
+
+    pub(super) fn with_channel<T>(
+        &self,
+        generation: &AtomicU64,
+        expected: u64,
+        deadline: Instant,
+        request: impl FnOnce(&mut BTreeMap<u8, CachedDevice>, Arc<HidppChannel>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_channel_using(
+            generation,
+            expected,
+            deadline,
+            |lifetime, lease| {
+                let raw = super::transport::open(
+                    &self.route.endpoints,
+                    lifetime,
+                    lease,
+                    generation,
+                    expected,
+                    deadline,
+                )?;
+                drive(
+                    async {
+                        HidppChannel::from_raw_channel(raw)
+                            .await
+                            .map(Arc::new)
+                            .map_err(channel_error)
+                    },
+                    generation,
+                    expected,
+                    deadline,
+                )
+            },
+            request,
+        )
+    }
+
+    pub(super) fn with_channel_using<T>(
+        &self,
+        generation: &AtomicU64,
+        expected: u64,
+        deadline: Instant,
+        open: impl FnOnce(Arc<AtomicU64>, u64) -> Result<Arc<HidppChannel>, String>,
+        request: impl FnOnce(&mut BTreeMap<u8, CachedDevice>, Arc<HidppChannel>) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut state = loop {
             check(generation, expected, deadline)?;
-            match self.shared.state.try_lock() {
+            match self.state.try_lock() {
                 Ok(state) => break state,
                 Err(std::sync::TryLockError::WouldBlock) => {
                     std::thread::sleep(Duration::from_millis(10))
@@ -79,49 +122,71 @@ impl Session {
                 Err(_) => return Err("busy: HID++ receiver session".into()),
             }
         };
-        if state.channel.is_none() {
-            let lease = state.lifetime.load(Ordering::Acquire);
-            let raw =
-                super::transport::open(&self.device.endpoints, state.lifetime.clone(), lease)?;
-            check(generation, expected, deadline)?;
-            state.channel = Some(Arc::new(drive(
-                async {
-                    HidppChannel::from_raw_channel(raw)
-                        .await
-                        .map_err(channel_error)
-                },
-                generation,
-                expected,
-                deadline,
-            )?));
-        }
         let result = (|| {
+            check(generation, expected, deadline)?;
+            if state.channel.is_none() {
+                let lease = state.lifetime.load(Ordering::Acquire);
+                state.channel = Some(open(state.lifetime.clone(), lease)?);
+            }
+            check(generation, expected, deadline)?;
             let channel = state
                 .channel
                 .as_ref()
                 .ok_or("disconnected: HID++ channel")?
                 .clone();
-            if let std::collections::btree_map::Entry::Vacant(entry) =
-                state.devices.entry(self.device.slot)
-            {
-                let cached = drive(
-                    CachedDevice::initialize(channel, self.device.slot),
-                    generation,
-                    expected,
-                    deadline,
-                )?;
-                entry.insert(cached);
-            }
-            let cached = state
-                .devices
-                .get(&self.device.slot)
-                .ok_or("disconnected: HID++ slot")?;
-            drive(cached.read(&self.device), generation, expected, deadline)
+            let value = request(&mut state.devices, channel)?;
+            check(generation, expected, deadline)?;
+            Ok(value)
         })();
         if result.is_err() {
             state.retire();
         }
         result
+    }
+}
+
+pub struct Session {
+    id: String,
+    shared: Arc<SharedReceiver>,
+    #[cfg(test)]
+    slot: Option<super::tests::unifying::SlotBinding>,
+}
+
+impl Session {
+    /// Lazy metadata/session acquisition. No hardware is queried here.
+    pub fn open(device: &Device) -> Result<Self, String> {
+        Ok(Self {
+            id: device.id.clone(),
+            shared: SharedReceiver::register(device.route.clone())?,
+            #[cfg(test)]
+            slot: device.slot,
+        })
+    }
+
+    pub fn query(&self, generation: &AtomicU64, expected: u64) -> Result<Observation, String> {
+        let deadline = Instant::now() + TRANSACTION_BUDGET;
+        self.shared
+            .with_channel(generation, expected, deadline, |devices, channel| {
+                #[cfg(test)]
+                if let Some(slot) = self.slot {
+                    return drive(slot.read(&channel), generation, expected, deadline);
+                }
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    devices.entry(DIRECT_INDEX)
+                {
+                    let cached = drive(
+                        CachedDevice::initialize(channel, DIRECT_INDEX),
+                        generation,
+                        expected,
+                        deadline,
+                    )?;
+                    entry.insert(cached);
+                }
+                let cached = devices
+                    .get(&DIRECT_INDEX)
+                    .ok_or("disconnected: HID++ slot")?;
+                drive(cached.read(&self.id), generation, expected, deadline)
+            })
     }
 }
 fn check(generation: &AtomicU64, expected: u64, deadline: Instant) -> Result<(), String> {
@@ -179,11 +244,36 @@ mod tests {
     use super::*;
     #[test]
     fn shared_registry_reuses_receiver_gate_without_holding_hardware_resources() {
-        let device = enumerate_from(&[interface("registry-direct", 0xb001, 1)])[0].clone();
+        let device = enumerate_from(&[interface("registry-direct", 0xb001, 1)])
+            .direct
+            .remove(0);
         let a = Session::open(&device).unwrap();
         let b = Session::open(&device).unwrap();
         assert!(Arc::ptr_eq(&a.shared, &b.shared));
         assert!(a.shared.state.lock().unwrap().channel.is_none());
         assert!(!format!("{device:?}").contains("synthetic"));
+    }
+
+    #[test]
+    fn replacement_collection_cannot_inherit_the_old_session_for_the_same_container() {
+        let endpoint = interface("registry-replacement", 0xb001, 1);
+        let original = enumerate_from(std::slice::from_ref(&endpoint))
+            .direct
+            .remove(0);
+        let old = Session::open(&original).unwrap();
+        let mut changed_endpoint = endpoint;
+        changed_endpoint.path = "replacement\0".encode_utf16().collect();
+        let replacement = enumerate_from(&[changed_endpoint]).direct.remove(0);
+        assert_eq!(original.gate_key(), replacement.gate_key());
+        assert!(matches!(
+            Session::open(&replacement),
+            Err(error) if error == "busy: previous HID++ collection session still active"
+        ));
+        drop(old);
+        let new = Session::open(&replacement).unwrap();
+        assert_eq!(
+            new.shared.route.endpoints[0].path,
+            replacement.route.endpoints[0].path
+        );
     }
 }

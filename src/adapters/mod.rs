@@ -4,6 +4,8 @@ pub(crate) mod gatt;
 pub(crate) mod hid_standard;
 pub(crate) mod hidpp;
 pub(crate) mod mchose;
+mod protocol_table;
 pub(crate) mod sennheiser;
 pub(crate) mod steelseries;
 pub(crate) mod system;
+pub(crate) mod vendor_status;

@@ -11,8 +11,11 @@ const OPEN_FOR: Duration = Duration::from_secs(2);
 
 pub fn open(
     endpoints: &[device::Device],
-    generation: Arc<AtomicU64>,
+    lease_generation: Arc<AtomicU64>,
+    lease: u64,
+    request_generation: &AtomicU64,
     expected: u64,
+    deadline: Instant,
 ) -> Result<Transport, String> {
     if endpoints.is_empty() || endpoints.len() > 2 {
         return Err(
@@ -34,8 +37,17 @@ pub fn open(
         }
         routes.push(route);
     }
-    let state = State::new(generation, expected);
-    let deadline = Instant::now() + OPEN_FOR;
+    let state = State::new(lease_generation, lease);
+    let deadline = deadline.min(Instant::now() + OPEN_FOR);
+    let check = |state: &State| {
+        if !state.active() || request_generation.load(Ordering::Acquire) != expected {
+            Err("cancelled: HID++ open lease expired".to_owned())
+        } else if Instant::now() >= deadline {
+            Err("timeout: HID++ open deadline".to_owned())
+        } else {
+            Ok(())
+        }
+    };
     let mut transport = Transport {
         endpoints: Vec::new(),
         state,
@@ -43,9 +55,7 @@ pub fn open(
         product_id: first.product_id,
     };
     for (metadata, route) in endpoints.iter().zip(routes) {
-        if !transport.state.active() || Instant::now() >= deadline {
-            return Err("cancelled: HID++ open lease expired".into());
-        }
+        check(&transport.state)?;
         let end = metadata
             .path
             .iter()
@@ -57,15 +67,11 @@ pub fn open(
         let device = crate::winrt::wait(
             Ok(operation.clone()),
             deadline,
-            &transport.state.generation,
+            request_generation,
             expected,
         )
         .map_err(|_| {
-            if !transport.state.active() {
-                "cancelled: HID++ open lease expired".into()
-            } else if Instant::now() >= deadline {
-                "timeout: HID++ open deadline".into()
-            } else {
+            check(&transport.state).err().unwrap_or_else(|| {
                 operation
                     .ErrorCode()
                     .ok()
@@ -74,7 +80,7 @@ pub fn open(
                         || "disconnected: Windows HID++ open did not complete".into(),
                         |code| win_error(windows::core::Error::from_hresult(code)),
                     )
-            }
+            })
         })?;
         let mut endpoint = Endpoint {
             device,
@@ -146,8 +152,6 @@ pub fn open(
         );
         transport.endpoints.push(endpoint);
     }
-    if !transport.state.active() || Instant::now() >= deadline {
-        return Err("cancelled: HID++ late open".into());
-    }
+    check(&transport.state)?;
     Ok(transport)
 }

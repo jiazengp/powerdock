@@ -65,6 +65,7 @@ pub(super) type SteelSeriesTarget = CompositeTarget<device::Device>;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
     SteelSeries(Box<SteelSeriesTarget>),
+    VendorStatus(vendor_status::Endpoint),
     Hidpp(Box<HidppTarget>),
     Hid(hid_standard::Device),
     Mchose(device::Device),
@@ -79,6 +80,10 @@ impl Target {
     ) -> bool {
         match self {
             Self::Mchose(d) => previous.mouse_device_enabled(d) != next.mouse_device_enabled(d),
+            Self::VendorStatus(endpoint) => {
+                previous.vendor_status_enabled(endpoint.protocol)
+                    != next.vendor_status_enabled(endpoint.protocol)
+            }
             Self::Keyboard(t) => {
                 previous.keyboard_device_enabled(&t.device)
                     != next.keyboard_device_enabled(&t.device)
@@ -96,6 +101,7 @@ impl Target {
                         .any(|s| policy.source(*s))
             }
             Self::Mchose(d) => policy.mouse_device_enabled(d),
+            Self::VendorStatus(endpoint) => policy.vendor_status_enabled(endpoint.protocol),
             Self::Hid(_) => policy.source(Source::HidStandard),
             _ => true, // Composite/Windows targets apply per-source fallback policy below.
         }
@@ -104,6 +110,7 @@ impl Target {
     pub(super) fn sources(&self) -> Vec<Source> {
         match self {
             Self::SteelSeries(t) => composite_sources(t, Source::SteelSeries),
+            Self::VendorStatus(_) => vec![Source::VendorHidStatus],
             Self::Hidpp(t) => composite_sources(t, Source::LogitechHidpp),
             Self::Keyboard(t) => composite_sources(t, keyboard_source(&t.device)),
             Self::Hid(_) => vec![Source::HidStandard],
@@ -122,6 +129,9 @@ impl Target {
             }
             Self::Hid(d) => d.matches_interface(interfaces),
             Self::Mchose(d) => device::matches_interface_path(&d.path, interfaces),
+            Self::VendorStatus(endpoint) => {
+                device::matches_interface_path(&endpoint.metadata.path, interfaces)
+            }
             Self::Keyboard(t) => {
                 device::matches_interface_path(&t.device.path, interfaces)
                     || composite_hid_changed(t, interfaces)
@@ -132,6 +142,7 @@ impl Target {
     pub(super) fn id(&self) -> String {
         match self {
             Self::SteelSeries(t) => steelseries::id(&t.device),
+            Self::VendorStatus(endpoint) => endpoint.id(),
             Self::Hidpp(t) => t
                 .windows
                 .as_ref()
@@ -144,7 +155,7 @@ impl Target {
     }
     pub(super) fn kind(&self) -> Kind {
         match self {
-            Self::SteelSeries(_) => Kind::Mouse,
+            Self::SteelSeries(_) | Self::VendorStatus(_) => Kind::Mouse,
             Self::Hidpp(t) => t.windows.as_ref().map_or(t.device.kind, |p| p.kind),
             Self::Hid(d) => d.kind,
             Self::Mchose(_) => Kind::Mouse,
@@ -187,6 +198,7 @@ impl Target {
             name: match self {
                 Self::SteelSeries(t) => steelseries::profile(&t.device)
                     .map_or_else(|| t.device.product.clone(), |p| p.name.into()),
+                Self::VendorStatus(endpoint) => endpoint.protocol.name().into(),
                 Self::Hidpp(t) => t
                     .windows
                     .as_ref()
@@ -198,6 +210,7 @@ impl Target {
             },
             source: match self {
                 Self::SteelSeries(_) => Source::SteelSeries,
+                Self::VendorStatus(_) => Source::VendorHidStatus,
                 Self::Hidpp(_) => Source::LogitechHidpp,
                 Self::Hid(_) => Source::HidStandard,
                 Self::Mchose(d) if mchose::profiles::mouse_wired(d) => Source::MchoseUsb,
@@ -256,7 +269,9 @@ impl Target {
                     .map_or(Evidence::Unverified, |c| {
                         Evidence::Strong(battery::key("container", c))
                     }),
-                Self::Mchose(_) | Self::Keyboard(_) => Evidence::Route(self.id()),
+                Self::Mchose(_) | Self::Keyboard(_) | Self::VendorStatus(_) => {
+                    Evidence::Route(self.id())
+                }
                 Self::Windows(d) => d.container.as_ref().map_or(Evidence::Unverified, |c| {
                     Evidence::Strong(battery::key("container", c))
                 }),
@@ -416,10 +431,18 @@ pub(super) fn assemble_targets(
         targets.push(Target::Keyboard(Box::new(target)));
     }
     if policy.source(Source::LogitechHidpp) {
-        attach_hidpp(&mut targets, hidpp::enumerate_from(hid));
+        attach_hidpp(&mut targets, hidpp::enumerate_from(hid).direct);
     }
     if policy.source(Source::SteelSeries) {
         attach_steelseries(&mut targets, hid.to_vec());
+    }
+    if policy.source(Source::VendorHidStatus) {
+        targets.extend(
+            vendor_status::enumerate_from(hid)
+                .into_iter()
+                .filter(|endpoint| policy.vendor_status_enabled(endpoint.protocol))
+                .map(Target::VendorStatus),
+        );
     }
     targets
 }
@@ -515,7 +538,7 @@ fn attach_composite<D>(
     }
 }
 pub(super) fn attach_hidpp(targets: &mut Vec<Target>, devices: Vec<hidpp::Device>) {
-    for device in devices.into_iter().filter(|d| d.monitor_eligible()) {
+    for device in devices {
         let container = device.container.clone();
         let target = attach_composite(targets, device, container);
         targets.push(Target::Hidpp(Box::new(target)));
@@ -558,6 +581,7 @@ pub(super) fn prioritize_targets(
                 {
                     4
                 }
+                Target::VendorStatus(_) => 4,
                 Target::Windows(d) if d.kind != Kind::Other => 5,
                 Target::Windows(_) => 6,
             },

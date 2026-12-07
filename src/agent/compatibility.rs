@@ -1,10 +1,10 @@
 //! Read-only HID eligibility, using the production fingerprints and descriptors.
 use crate::{
     adapters::{
-        device::Device,
+        device::{self, Device},
         hid_standard, hidpp,
         mchose::profiles::{self as mchose, MouseProtocol},
-        steelseries,
+        steelseries, vendor_status,
     },
     settings::{Profile, ProviderPreferences, Reader},
 };
@@ -75,9 +75,19 @@ fn inventory_with(
     };
     let hidpp = hidpp::enumerate_from(devices);
     let steelseries = steelseries::enumerate_from(devices);
+    let vendor_status = vendor_status::enumerate_from(devices);
     let interfaces: Vec<_> = devices
         .iter()
-        .map(|d| interface(d, policy.as_ref(), &hidpp, &steelseries, descriptor(d)))
+        .map(|d| {
+            interface(
+                d,
+                policy.as_ref(),
+                &hidpp,
+                &steelseries,
+                &vendor_status,
+                descriptor(d),
+            )
+        })
         .collect();
     json!({"inventory_schema_version":2,"scope":"present_hid_interfaces","battery_protocol_queried":false,
         "standard_descriptors_inspected":true,"identifiers_redacted":true,"interfaces":interfaces,
@@ -88,8 +98,9 @@ fn inventory_with(
 fn interface(
     d: &Device,
     policy: Option<&ProviderPreferences>,
-    hidpp: &[hidpp::Device],
+    hidpp: &hidpp::Inventory,
     steelseries: &[Device],
+    vendor_status: &[vendor_status::Endpoint],
     descriptor: Result<Option<bool>, String>,
 ) -> Value {
     let mut assessments = Vec::new();
@@ -139,26 +150,29 @@ fn interface(
     }
     if hidpp::eligible_collection(d) {
         compiled_profile = Some("logitech_hidpp_experimental");
-        let path = String::from_utf16_lossy(&d.path)
-            .trim_end_matches('\0')
-            .to_owned();
-        let candidates: Vec<_> = hidpp
-            .iter()
-            .filter(|candidate| candidate.matches_interface(std::slice::from_ref(&path)))
-            .collect();
-        let block = if candidates.is_empty() {
-            Some("ambiguous_collections")
-        } else if candidates.iter().any(|d| !d.monitor_eligible()) {
+        let path = [device::interface_path(&d.path)];
+        let receiver = hidpp.receivers.iter().find(|r| r.matches_interface(&path));
+        let block = if receiver.is_some() {
             Some("receiver_identity_unverified")
+        } else if !hidpp
+            .direct
+            .iter()
+            .any(|candidate| candidate.matches_interface(&path))
+        {
+            Some("ambiguous_collections")
         } else {
             None
         };
-        assessments.push(assessment(
+        let mut assessment = assessment(
             Reader::LogitechHidpp,
             &[Profile::LogitechHidppExperimental],
             policy,
             block,
-        ));
+        );
+        if receiver.is_some_and(hidpp::Receiver::unifying_inventory_candidate) {
+            assessment["receiver_inventory_candidate"] = json!("unifying_c52b");
+        }
+        assessments.push(assessment);
     }
     if steelseries::profile(d).is_some() {
         compiled_profile = Some("steelseries_direct_experimental");
@@ -166,6 +180,21 @@ fn interface(
         assessments.push(assessment(
             Reader::SteelseriesHid,
             &[Profile::SteelseriesDirectExperimental],
+            policy,
+            block,
+        ));
+    }
+    if let Some(protocol) = vendor_status::protocol(d) {
+        compiled_profile = Some("vendor_hid_status");
+        let block = if vendor_status::receiver_container(d).is_none() {
+            Some("receiver_container_unverified")
+        } else {
+            (!vendor_status.iter().any(|endpoint| &endpoint.metadata == d))
+                .then_some("ambiguous_collections")
+        };
+        assessments.push(assessment(
+            Reader::VendorHidStatus,
+            &[Profile::for_vendor_status(protocol)],
             policy,
             block,
         ));
@@ -193,8 +222,26 @@ fn interface(
         }
     };
     assessments.push(standard);
-    json!({"vid":d.vendor_id,"pid":d.product_id,"usage_page":d.usage_page,"usage":d.usage,
+    let mut report = json!({"vid":d.vendor_id,"pid":d.product_id,"usage_page":d.usage_page,"usage":d.usage,
             "input_bytes":d.input_bytes,"output_bytes":d.output_bytes,"feature_bytes":d.feature_bytes,
             "compiled_profile":compiled_profile,
-            "qualification":qualification,"assessments":assessments})
+            "qualification":qualification,"assessments":assessments});
+    if let Some(fingerprint) = mchose::protocol_fingerprint(d)
+        .or_else(|| steelseries::protocol_fingerprint(d))
+        .or_else(|| vendor_status::protocol_fingerprint(d))
+    {
+        report["protocol_fingerprint"] = json!(fingerprint);
+    }
+    if compiled_profile.is_none() {
+        if let Some(candidate) = vendor_status::unverified_transport(d) {
+            report["protocol_candidates"] =
+                json!({"basis":"known_device","reason":"transport_unverified","rows":[candidate]});
+        } else {
+            let hints = vendor_status::similar_protocols(d);
+            if !hints.is_empty() {
+                report["protocol_candidates"] = json!({"basis":"descriptor_shape","rows":hints});
+            }
+        }
+    }
+    report
 }

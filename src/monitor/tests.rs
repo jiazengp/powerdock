@@ -6,6 +6,57 @@ mod steelseries_tests;
 use super::discovery::*;
 
 #[test]
+fn vendor_status_opt_in_and_revocation_are_per_receiver_profile() {
+    use crate::adapters::vendor_status::{Protocol, tests::endpoint};
+    use crate::settings::Profile;
+
+    let metadata = [
+        endpoint(Protocol::RapooVt9Pro1k, "rapoo"),
+        endpoint(Protocol::X23ProReceiver, "x23"),
+    ];
+    let mut policy = settings::ProviderPreferences::default();
+    let assemble = |policy: &settings::ProviderPreferences| {
+        assemble_targets(&metadata, Vec::new(), |_, _| Vec::new(), Vec::new(), policy)
+    };
+    assert!(assemble(&policy).is_empty());
+    policy.enabled_experimental.extend([
+        Profile::RapooVt9Pro1kExperimental,
+        Profile::EweadnX23ProReceiverExperimental,
+    ]);
+    let targets = assemble(&policy);
+    assert_eq!(targets.len(), 2);
+    let controls = Controls::new(policy.clone());
+    let mut probes = Vec::new();
+    for (index, target) in targets.into_iter().enumerate() {
+        let sample = target.sample();
+        let epoch = Arc::new(AtomicU64::new(1));
+        let (wake, _) = mpsc::sync_channel(1);
+        assert!(matches!(sample.identity, Evidence::Route(_)));
+        assert_eq!(sample.connection_status(), None);
+        controls.0.lock().unwrap().workers.push(Registration {
+            id: target.id(),
+            session: index as u64 + 1,
+            epoch: Arc::downgrade(&epoch),
+            target: Arc::new(target.clone()),
+            wake,
+        });
+        probes.push((target, epoch));
+    }
+    policy
+        .enabled_experimental
+        .remove(&Profile::RapooVt9Pro1kExperimental);
+    let remaining = assemble(&policy);
+    assert_eq!(remaining.len(), 1);
+    let affected = controls.apply(policy);
+    assert_eq!(affected.len(), 1);
+    for (target, epoch) in probes {
+        let revoked = !remaining.contains(&target);
+        assert_eq!(epoch.load(Ordering::Acquire), if revoked { 2 } else { 1 });
+        assert_eq!(affected.contains(&target.id()), revoked);
+    }
+}
+
+#[test]
 fn hundred_topology_and_policy_cycles_fence_late_work_and_release_budget() {
     let generation = Arc::new(AtomicU64::new(1));
     let latest = Arc::new(Mutex::new(None));

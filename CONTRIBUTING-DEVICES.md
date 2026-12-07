@@ -18,6 +18,10 @@
 
 `compatibility` 显示当前 HID 接口的 VID/PID、Usage、报告长度、描述符、实验开关和不匹配原因。分享时保留排查所需的 VID/PID、Usage 和报告长度，删去设备昵称、MAC、序列号、设备路径和可关联报告的设备 ID。
 
+已登记的编译期匹配详情见可选的 `protocol_fingerprint`。其中 `row_id` 标识一条型号规则，`reason` 说明是否匹配或卡在 PID、Usage、接口号、报告长度等条件。是否通过集合检查和启用实验读取器，仍看 `assessments`。
+
+`protocol_candidates` 提示相似描述符或取数方式待验证的有线接口。Unifying 的盘点提示见 HID++ 的 `receiver_inventory_candidate`。`compatibility` 只查接口属性和描述符，后台读取资格见 `assessments`。
+
 ## 2. 选择最小接入方案
 
 | 已有证据 | 优先做法 |
@@ -45,3 +49,26 @@
 4. 在 PR 写明已测和待测项，附上命令、版本、退出码和去掉设备标识的结果。实机读到有效电量后，再标为已支持。
 
 只提交反馈时，提供设备信息、操作步骤、预期和实际结果，以及去掉设备标识的输出。提交代码时再补协议来源和受影响的型号。
+
+### 定点实机验收
+
+以下定点测试需要对应硬件。默认的 `cargo test` 会跳过它们。
+
+```powershell
+cargo test --locked hardware_passive_status_first_report -- --ignored --nocapture
+cargo test --locked hardware_rapoo_vt9_air_control_report -- --ignored --nocapture
+cargo test --locked hardware_x23_pro_rf_feature_trigger -- --ignored --nocapture
+cargo test --locked hardware_x23_pro_usb_report_declarations -- --ignored --nocapture
+cargo test --locked hardware_x23_pro_usb_first_report -- --ignored --nocapture
+cargo test --locked hardware_unifying_pairing_and_unit_evidence -- --ignored --nocapture
+cargo test --locked hardware_unifying_sleep_and_wake -- --ignored --nocapture
+cargo test --locked hardware_unifying_worker_observations -- --ignored --nocapture
+```
+
+- 无线首包测试适用于雷柏 VT9 Pro 1K 或前行者 X23 Pro 远大芯版接收器，记录首个有效电量和耗时。
+- 雷柏 VT9 Air 只接受 `24AE:4400 / FF00:000E` 的 32 字节收发集合。默认 `write32`。通过 `POWERDOCK_VT9_AIR_TRIAL` 可单次选择 `write33`、`set32` 或 `set33`。四种测试都用 32 字节输入缓冲区。输出区分发送前后相同、变化和缺少基线，并保留原始电量字节供厂商软件对照。
+- X23 Pro 无线跨集合测试需要同一个 `04F3:026F` 的 32 字节 Input 集合和最大缓冲区为 136 字节的 Feature-only 集合，各自声明 `0x04` 和 `0x05`。监听就绪后等待六秒。收到被动包时继续测下一次心跳，用间隔约束查询窗口。没有被动包时仍可做一次只读 Feature GET。查询和等待共用 800 毫秒，只计提交完成后观察到的电量包。重复实机试验，比较被动间隔与查询后的结果。
+- X23 Pro 有线先收集 `04F3:026E` 的描述符，再测 `0x04` 状态推送。设置 `POWERDOCK_X23_USB_FEATURE=1` 时，同一集合还须声明 `0x05` 且最大 Feature 缓冲区为 136 字节。测试挂接监听后读一次 Feature，并记录最早接受的有效推送。是否由这次 GET 触发仍需与被动结果对照。
+- Unifying 使用一只 `046D:C52B` 和两个唤醒的 HID++ 2.x 外设，外设须支持 `0x0003` v1 或更新版本的 Unit ID，并能返回准确的电量百分比。盘点尝试检查最多六个槽，总预算六秒，每槽预算一秒。输出区分空槽、忙、已配对但暂时不可达、证据不确定和未检查。空槽需要接收器明确返回对应槽号的 `0x08`。槽 1、2 需要分别取得可验证的读数。设置 `POWERDOCK_UNIFYING_REPLACEMENT=1` 可在同一次测试中取两份快照。在提示后通过厂商工具更换槽 1 的同型号外设，保持槽 2，唤醒两台设备后按 Enter。测试在内存中核对两个身份以及阈值、提醒和显示类型的归属。
+- `hardware_unifying_sleep_and_wake` 单独验证槽 1 暂时不可达时仍保留配对、槽 2 还能读电量，以及唤醒后两槽身份一致。按终端提示让槽 1 在五分钟内进入睡眠或关机，记录采用的方式，再唤醒两台设备。休眠步骤需要接收器返回 `0x09` 不可达。若接收器正忙，等设备通信稳定后重试。身份原值只用于内存比较。
+- `hardware_unifying_worker_observations` 将已核实的两个槽位交给独立的监测测试实例，使用正式 Worker、读取器和 I/O 配额取得各自的实时电量。每次查询重新核对配对表与 Unit，身份不一致时结束这条读取。对照每个实体设备的厂商电量，并记录初始读数与 Worker 读数。测试结果只在内存中传递。

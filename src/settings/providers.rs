@@ -18,6 +18,7 @@ pub enum Reader {
     BluetoothGatt,
     WindowsMetadata,
     SteelseriesHid,
+    VendorHidStatus,
 }
 impl Reader {
     pub fn all() -> &'static [Self] {
@@ -27,6 +28,7 @@ impl Reader {
     pub fn id(self) -> &'static str {
         match self {
             Self::SteelseriesHid => "steelseries_hid",
+            Self::VendorHidStatus => "vendor_hid_status",
             Self::LogitechHidpp => "logitech_hidpp",
             Self::HidStandard => "hid_standard",
             Self::Wgi => "wgi",
@@ -43,6 +45,7 @@ impl Reader {
         use crate::battery::Source;
         Some(match source {
             Source::SteelSeries => Self::SteelseriesHid,
+            Source::VendorHidStatus => Self::VendorHidStatus,
             Source::LogitechHidpp => Self::LogitechHidpp,
             Source::HidStandard => Self::HidStandard,
             Source::Wgi => Self::Wgi,
@@ -72,6 +75,8 @@ pub enum Profile {
     SennheiserMomentum4,
     SennheiserFamilyExperimental,
     SteelseriesDirectExperimental,
+    RapooVt9Pro1kExperimental,
+    EweadnX23ProReceiverExperimental,
 }
 impl Profile {
     pub fn all() -> &'static [Self] {
@@ -88,6 +93,8 @@ impl Profile {
         matches!(
             self,
             Self::SteelseriesDirectExperimental
+                | Self::RapooVt9Pro1kExperimental
+                | Self::EweadnX23ProReceiverExperimental
                 | Self::MchoseYjxExperimental
                 | Self::SennheiserFamilyExperimental
                 | Self::MchoseSinowealthExperimental
@@ -96,6 +103,14 @@ impl Profile {
                 | Self::LogitechHidppExperimental
         )
     } // Experimental profiles are never enabled by default.
+
+    pub(crate) fn for_vendor_status(protocol: crate::adapters::vendor_status::Protocol) -> Self {
+        use crate::adapters::vendor_status::Protocol;
+        match protocol {
+            Protocol::RapooVt9Pro1k => Self::RapooVt9Pro1kExperimental,
+            Protocol::X23ProReceiver => Self::EweadnX23ProReceiverExperimental,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -118,6 +133,27 @@ impl ProviderPreferences {
         !self.disabled_profiles.contains(&profile)
             && (!profile.experimental() || self.enabled_experimental.contains(&profile))
     }
+
+    pub fn set_profile(&mut self, profile: Profile, enabled: bool) {
+        if enabled {
+            self.disabled_profiles.remove(&profile);
+            if profile.experimental() {
+                self.enabled_experimental.insert(profile);
+            }
+        } else {
+            self.enabled_experimental.remove(&profile);
+            match profile {
+                // These profiles default to off. Remove their IDs so disabling them
+                // also prepares the settings for a build without the profiles.
+                Profile::RapooVt9Pro1kExperimental | Profile::EweadnX23ProReceiverExperimental => {
+                    self.disabled_profiles.remove(&profile);
+                }
+                _ => {
+                    self.disabled_profiles.insert(profile);
+                }
+            }
+        }
+    }
     pub fn source(&self, source: crate::battery::Source) -> bool {
         use crate::battery::Source;
         if Reader::for_source(source).is_some_and(|reader| !self.reader(reader)) {
@@ -125,6 +161,10 @@ impl ProviderPreferences {
         }
         match source {
             Source::SteelSeries => self.profile(Profile::SteelseriesDirectExperimental),
+            Source::VendorHidStatus => {
+                self.profile(Profile::RapooVt9Pro1kExperimental)
+                    || self.profile(Profile::EweadnX23ProReceiverExperimental)
+            }
             Source::LogitechHidpp => self.profile(Profile::LogitechHidppExperimental),
             Source::HidStandard => self.profile(Profile::HidStandardExperimental),
             Source::Mchose | Source::MchoseUsb => {
@@ -136,6 +176,12 @@ impl ProviderPreferences {
             Source::Sennheiser => self.profile(Profile::SennheiserMomentum4),
             _ => true,
         }
+    }
+    pub(crate) fn vendor_status_enabled(
+        &self,
+        protocol: crate::adapters::vendor_status::Protocol,
+    ) -> bool {
+        self.reader(Reader::VendorHidStatus) && self.profile(Profile::for_vendor_status(protocol))
     }
     pub fn mouse_device_enabled(&self, device: &crate::adapters::device::Device) -> bool {
         use crate::adapters::mchose::profiles::{MouseProtocol, mouse_protocol};

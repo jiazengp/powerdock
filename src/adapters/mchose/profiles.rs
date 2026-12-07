@@ -1,14 +1,10 @@
 //! Compiled MCHOSE protocol fingerprints.
-use crate::adapters::device::Device;
+use self::MouseProtocol::{A7, Yjx};
+use crate::adapters::{
+    device::Device,
+    protocol_table::{self, Fingerprint, MatchSpec, ProtocolRow},
+};
 
-pub fn mchose_a7(d: &Device) -> bool {
-    d.vendor_id == 0x3837
-        && [0x1014, 0x1018, 0x4031].contains(&d.product_id)
-        && d.usage_page == 0xff01
-        && d.usage == 1
-        && d.input_bytes == 64
-        && d.output_bytes == 64
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseProtocol {
     A7 { wired: bool },
@@ -21,54 +17,104 @@ impl MouseProtocol {
         }
     }
 }
-pub fn mouse_protocol(d: &Device) -> Option<MouseProtocol> {
-    if mchose_a7(d) {
-        return Some(MouseProtocol::A7 {
-            wired: d.product_id == 0x4031,
-        });
-    }
-    if d.vendor_id != 0x3837
-        || d.usage_page != 0xff01
-        || d.usage != 0x10
-        || d.input_bytes != 65
-        || d.output_bytes != 65
-    {
-        return None;
-    }
-    // Pinned upstream transport/model table, not display-name matching.
-    [
-        (0x418c, true),
-        (0x4245, false),
-        (0x4242, true),
-        (0x4012, true),
-        (0x4013, true),
-    ]
-    .into_iter()
-    .find_map(|(pid, wired)| (pid == d.product_id).then_some(MouseProtocol::Yjx { wired }))
+
+#[derive(Clone, Copy)]
+enum KeyboardProtocol {
+    Wireless,
+    Sinowealth,
+    G75Usb,
 }
+
+#[derive(Clone, Copy)]
+enum Variant {
+    Mouse(MouseProtocol),
+    Keyboard(KeyboardProtocol),
+}
+
+const PROTOCOLS: &[ProtocolRow<Variant>] = &[
+    mouse_row("mchose_a7_1014", 0x1014, A7 { wired: false }),
+    mouse_row("mchose_a7_1018", 0x1018, A7 { wired: false }),
+    mouse_row("mchose_a7_4031", 0x4031, A7 { wired: true }),
+    mouse_row("mchose_yjx_418c", 0x418c, Yjx { wired: true }),
+    mouse_row("mchose_yjx_4245", 0x4245, Yjx { wired: false }),
+    mouse_row("mchose_yjx_4242", 0x4242, Yjx { wired: true }),
+    mouse_row("mchose_yjx_4012", 0x4012, Yjx { wired: true }),
+    mouse_row("mchose_yjx_4013", 0x4013, Yjx { wired: true }),
+    rf_keyboard_row("mchose_keyboard_2001", 0x2001, KeyboardProtocol::Wireless),
+    rf_keyboard_row("mchose_keyboard_2004", 0x2004, KeyboardProtocol::Sinowealth),
+    ProtocolRow {
+        id: "mchose_g75_usb_3016",
+        fingerprint: MatchSpec {
+            feature_bytes: Some(super::g75_usb::REPORT_BYTES as u16),
+            ..MatchSpec::exact(0x3837, 0x3016, 0xff00, 1, 8, 0)
+        },
+        variant: Variant::Keyboard(KeyboardProtocol::G75Usb),
+    },
+];
+
+const fn mouse_row(id: &'static str, pid: u16, protocol: MouseProtocol) -> ProtocolRow<Variant> {
+    let (usage, bytes) = match protocol {
+        A7 { .. } => (1, 64),
+        Yjx { .. } => (0x10, 65),
+    };
+    ProtocolRow {
+        id,
+        fingerprint: MatchSpec::exact(0x3837, pid, 0xff01, usage, bytes, bytes),
+        variant: Variant::Mouse(protocol),
+    }
+}
+
+const fn rf_keyboard_row(
+    id: &'static str,
+    pid: u16,
+    protocol: KeyboardProtocol,
+) -> ProtocolRow<Variant> {
+    ProtocolRow {
+        id,
+        fingerprint: MatchSpec::exact(0x41e4, pid, 0xff02, 2, 20, 20),
+        variant: Variant::Keyboard(protocol),
+    }
+}
+
+fn variant(device: &Device) -> Option<Variant> {
+    Some(protocol_table::lookup(PROTOCOLS, device)?.ok()?.variant)
+}
+
+pub(crate) fn protocol_fingerprint(device: &Device) -> Option<Fingerprint> {
+    protocol_table::lookup(PROTOCOLS, device).map(Fingerprint::from_lookup)
+}
+
+pub fn mchose_a7(device: &Device) -> bool {
+    matches!(mouse_protocol(device), Some(A7 { .. }))
+}
+
+pub fn mouse_protocol(device: &Device) -> Option<MouseProtocol> {
+    match variant(device)? {
+        Variant::Mouse(protocol) => Some(protocol),
+        Variant::Keyboard(_) => None,
+    }
+}
+
 pub fn mouse_wired(device: &Device) -> bool {
     mouse_protocol(device).is_some_and(MouseProtocol::wired)
 }
-pub fn mchose_keyboard(d: &Device) -> bool {
-    g75_v2_wired(d)
-        || (d.vendor_id == 0x41e4
-            && [0x2001, 0x2004].contains(&d.product_id)
-            && d.usage_page == 0xff02
-            && d.usage == 2
-            && d.input_bytes == 20
-            && d.output_bytes == 20)
+
+pub fn mchose_keyboard(device: &Device) -> bool {
+    matches!(variant(device), Some(Variant::Keyboard(_)))
 }
-pub fn sinowealth_keyboard(d: &Device) -> bool {
-    d.product_id == 0x2004 && mchose_keyboard(d)
+
+pub fn sinowealth_keyboard(device: &Device) -> bool {
+    matches!(
+        variant(device),
+        Some(Variant::Keyboard(KeyboardProtocol::Sinowealth))
+    )
 }
-pub fn g75_v2_wired(d: &Device) -> bool {
-    d.vendor_id == 0x3837
-        && d.product_id == 0x3016
-        && d.usage_page == 0xff00
-        && d.usage == 1
-        && d.input_bytes == 8
-        && d.output_bytes == 0
-        && usize::from(d.feature_bytes) == super::g75_usb::REPORT_BYTES
+
+pub fn g75_v2_wired(device: &Device) -> bool {
+    matches!(
+        variant(device),
+        Some(Variant::Keyboard(KeyboardProtocol::G75Usb))
+    )
 }
 
 #[cfg(test)]
@@ -89,6 +135,22 @@ mod tests {
             node: 0,
         }
     }
+    #[test]
+    fn a7_matches_all_existing_routes_and_keeps_their_connection_mode() {
+        for (pid, wired) in [(0x1014, false), (0x1018, false), (0x4031, true)] {
+            let device = Device {
+                usage: 1,
+                input_bytes: 64,
+                output_bytes: 64,
+                feature_bytes: 64,
+                ..yjx(pid)
+            };
+            assert!(mchose_a7(&device));
+            assert_eq!(mouse_protocol(&device), Some(MouseProtocol::A7 { wired }));
+            assert!(!mchose_keyboard(&device));
+        }
+    }
+
     #[test]
     fn exact_mouse_profiles_do_not_cross_protocol_or_native_report_layout() {
         for (pid, wired) in [

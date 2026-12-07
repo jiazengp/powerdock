@@ -351,3 +351,24 @@ fn portable_identity_stable_and_path_specific() {
         identity(Path::new("D:/b/tool.exe"))
     );
 }
+#[test]
+fn turning_off_vendor_experiments_restores_the_previous_settings_payload() {
+    let mut prefs = ProviderPreferences::default();
+    prefs.set_profile(Profile::SteelseriesDirectExperimental, false);
+    prefs.set_profile(Profile::LogitechHidppExperimental, true);
+    let previous = serde_json::to_value(&prefs).unwrap();
+    for profile in [
+        Profile::RapooVt9Pro1kExperimental,
+        Profile::EweadnX23ProReceiverExperimental,
+    ] {
+        prefs.set_profile(profile, true);
+        assert!(prefs.profile(profile));
+        prefs.set_profile(profile, false);
+        assert!(!prefs.profile(profile));
+        assert_eq!(serde_json::to_value(&prefs).unwrap(), previous);
+
+        prefs.disabled_profiles.insert(profile);
+        prefs.set_profile(profile, false);
+        assert_eq!(serde_json::to_value(&prefs).unwrap(), previous);
+    }
+}

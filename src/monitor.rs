@@ -3,6 +3,8 @@ mod control;
 mod discovery;
 mod reader;
 #[cfg(test)]
+pub(crate) mod slot_acceptance;
+#[cfg(test)]
 #[path = "monitor/tests.rs"]
 mod topology_tests;
 mod worker;
@@ -16,7 +18,7 @@ use worker::Worker;
 pub const MAX_PARALLEL_QUERIES: usize = 4;
 
 use crate::{
-    adapters::{device, gatt, hid_standard, hidpp, mchose, steelseries, system},
+    adapters::{device, gatt, hid_standard, hidpp, mchose, steelseries, system, vendor_status},
     battery::{self, Failure, Kind, ReadError, Sample, Source},
     identity::Evidence,
     settings,

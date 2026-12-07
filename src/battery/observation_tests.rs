@@ -116,6 +116,30 @@ fn cached_battery_expiry_does_not_expire_a_new_live_connection_check() {
         assert!(current.reading(1_301).is_none());
     }
 }
+
+#[test]
+fn passive_inbox_replay_keeps_the_packet_receipt_time() {
+    let clock = Instant::now() - Duration::from_secs(10);
+    let read = |attempted, receipt| {
+        let mut sample = sample(Value::reported(40), Source::VendorHidStatus, attempted);
+        sample.clock = clock + Duration::from_secs(attempted - 100);
+        sample.value_observation = Some((receipt, clock + Duration::from_secs(receipt - 100)));
+        sample
+    };
+    let first = Tracked::update(read(101, 100), None);
+    let replayed = Tracked::update(read(104, 100), Some(&first));
+    let row = replayed.presentation(104);
+    assert_eq!(row["attempted_at"], 104);
+    assert_eq!(row["received_at"], 100);
+    assert_eq!(row["last_success_at"], 100);
+    assert_eq!(row["value_changed_at"], 100);
+
+    let fresh = Tracked::update(read(107, 106), Some(&replayed));
+    let row = fresh.presentation(107);
+    assert_eq!(row["received_at"], 106);
+    assert_eq!(row["last_success_at"], 106);
+    assert_eq!(row["value_changed_at"], 100);
+}
 #[test]
 fn clock_rollback_and_snapshot_replays_cannot_revive_old_observations() {
     let mut old = sample(Value::reported(40), Source::Mchose, 1000);

@@ -12,6 +12,8 @@ use std::{
 
 #[test]
 fn unit_identity_requires_version_and_non_sentinel_model_and_unit() {
+    let unit_identity =
+        |version, id, models| UnitInfo::new(version, id, models).map(UnitInfo::evidence);
     assert!(unit_identity(0, [1, 2, 3, 4], [1, 2, 3]).is_none());
     assert!(unit_identity(1, [0; 4], [1, 2, 3]).is_none());
     assert!(unit_identity(1, [255; 4], [1, 2, 3]).is_none());
@@ -19,6 +21,10 @@ fn unit_identity_requires_version_and_non_sentinel_model_and_unit() {
     let Evidence::Unit(a) = unit_identity(1, [1, 2, 3, 4], [0xb001, 0xb002, 0]).unwrap() else {
         panic!("strong")
     };
+    assert_eq!(
+        a,
+        battery::key("logitech-unit", "[01, 02, 03, 04]:[0000, b001, b002]")
+    );
     let Evidence::Unit(b) = unit_identity(1, [1, 2, 3, 4], [0xb002, 0, 0xb001]).unwrap() else {
         panic!("strong")
     };
@@ -177,8 +183,10 @@ fn real_public_protocol_flow_uses_only_root_identity_and_battery_gets() {
         deadline,
     )
     .unwrap();
-    let device = enumerate_from(&[interface("direct", 0xb001, 1)])[0].clone();
-    let observation = drive(cached.read(&device), &generation, 1, deadline).unwrap();
+    let device = enumerate_from(&[interface("direct", 0xb001, 1)])
+        .direct
+        .remove(0);
+    let observation = drive(cached.read(&device.id), &generation, 1, deadline).unwrap();
     assert_eq!(observation.reading.percent(), Some(67));
     assert_eq!(observation.reading.kind, Kind::Mouse);
     assert!(matches!(observation.identity, Evidence::Unit(_)));
@@ -209,8 +217,10 @@ fn legacy_capability_and_charging_zero_are_not_false_percentages() {
             deadline,
         )
         .unwrap();
-        let device = enumerate_from(&[interface("direct", 0xb001, 1)])[0].clone();
-        let observation = drive(cached.read(&device), &generation, 1, deadline).unwrap();
+        let device = enumerate_from(&[interface("direct", 0xb001, 1)])
+            .direct
+            .remove(0);
+        let observation = drive(cached.read(&device.id), &generation, 1, deadline).unwrap();
         assert_eq!(observation.reading.value, expected);
     }
 }

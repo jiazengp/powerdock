@@ -23,19 +23,20 @@ pub(crate) fn interface(container: &str, pid: u16) -> device::Device {
     }
 }
 
+fn test_profile(pid: u16) -> Profile {
+    profile(&interface("codec-test", pid)).unwrap()
+}
+
 #[test]
 fn exact_direct_models_and_vendor_tlc_are_required() {
-    for (pid, command, wired, usb_interface) in [
-        (0x1890, 0xd2, false, 3),
-        (0x1892, 0x92, true, 3),
-        (0x1880, 0x92, false, 2),
+    for (pid, command, wired) in [
+        (0x1890, 0xd2, false),
+        (0x1892, 0x92, true),
+        (0x1880, 0x92, false),
     ] {
         let d = interface("unit", pid);
         let p = profile(&d).unwrap();
-        assert_eq!(
-            (p.command, p.wired, p.interface),
-            (command, wired, usb_interface)
-        );
+        assert_eq!((p.command, p.wired), (command, wired));
         let mut wrong = d.clone();
         wrong.path = if pid == 0x1880 {
             "synthetic&mi_03\0"
@@ -74,6 +75,26 @@ fn exact_direct_models_and_vendor_tlc_are_required() {
 }
 
 #[test]
+fn direct_fingerprint_keeps_both_report_lengths_and_validates_the_entire_path() {
+    let mut device = interface("unit", 0x1890);
+    device.usage_page = 0xff42;
+    device.path = "synthetic&MI_03#END\0".encode_utf16().collect();
+    for (input, output) in [(64, 64), (64, 65), (65, 64), (65, 65)] {
+        device.input_bytes = input;
+        device.output_bytes = output;
+        assert!(profile(&device).is_some());
+    }
+    for path in [
+        "synthetic&mi_03&mi_03\0",
+        "synthetic&mi_03\0trailing\0",
+        "synthetic&mi_03\0\0",
+    ] {
+        device.path = path.encode_utf16().collect();
+        assert!(profile(&device).is_none());
+    }
+}
+
+#[test]
 fn ambiguous_collections_are_rejected_and_distinct_devices_remain_separate() {
     let a = interface("one", 0x1890);
     let mut duplicate = a.clone();
@@ -87,7 +108,7 @@ fn ambiguous_collections_are_rejected_and_distinct_devices_remain_separate() {
 #[test]
 fn only_the_fixed_battery_get_and_declared_windows_shape_are_emitted() {
     for pid in [0x1890, 0x1892, 0x1880] {
-        let p = model(pid).unwrap();
+        let p = test_profile(pid);
         for length in [64, 65] {
             let frame = request(p, length).unwrap();
             assert_eq!(frame.len(), length);
@@ -102,7 +123,7 @@ fn only_the_fixed_battery_get_and_declared_windows_shape_are_emitted() {
 
 #[test]
 fn direct_percent_is_checked_without_guessing_power_or_coarse_scale() {
-    let p = model(0x1890).unwrap();
+    let p = test_profile(0x1890);
     for length in [64, 65] {
         let mut frame = vec![0; length];
         frame[1] = p.command;
@@ -124,7 +145,7 @@ fn direct_percent_is_checked_without_guessing_power_or_coarse_scale() {
 
 #[test]
 fn unrelated_reports_and_ambiguous_layouts_cannot_become_battery_values() {
-    let p = model(0x1890).unwrap();
+    let p = test_profile(0x1890);
     let mut frame = [0; 65];
     frame[1] = 0x92;
     frame[3] = 80;
@@ -135,7 +156,7 @@ fn unrelated_reports_and_ambiguous_layouts_cannot_become_battery_values() {
     frame[0] = 0;
     frame[1] = 0x92;
     frame[2] = 80;
-    assert!(parse(model(0x1880).unwrap(), &frame).is_err());
+    assert!(parse(test_profile(0x1880), &frame).is_err());
     for n in [0, 1, 3, 63] {
         assert!(parse(p, &frame[..n]).is_err());
     }
@@ -190,7 +211,7 @@ fn pinned_upstream_direct_replies_use_model_specific_offsets() {
     ] {
         let mut frame = [0; 65];
         frame[..prefix.len()].copy_from_slice(prefix);
-        let reading = parse(model(pid).unwrap(), &frame).unwrap().unwrap();
+        let reading = parse(test_profile(pid), &frame).unwrap().unwrap();
         assert_eq!(reading.percent(), Some(expected));
         assert_eq!(reading.power, Power::Unknown);
     }

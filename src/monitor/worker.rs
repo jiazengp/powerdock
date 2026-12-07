@@ -152,6 +152,9 @@ impl Worker {
         });
         let gate_key = match &target {
             Target::SteelSeries(t) => t.device.container.clone().unwrap_or_else(|| target.id()),
+            Target::VendorStatus(endpoint) => vendor_status::receiver_container(&endpoint.metadata)
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_else(|| target.id()),
             Target::Mchose(d) => d.container.clone().unwrap_or_else(|| target.id()),
             Target::Keyboard(t) => t.device.container.clone().unwrap_or_else(|| target.id()),
             Target::Hidpp(t) => t
@@ -213,13 +216,18 @@ impl Worker {
                 reader.link.force_uncached =
                     requested_uncached.swap(false, Ordering::AcqRel) || connection_retry.is_some();
                 let query_started = std::time::Instant::now();
-                let permit = gate.acquire(
-                    &gate_key,
-                    &query_epoch,
-                    query_expected,
-                    &stopped,
-                    query_started + Duration::from_secs(2),
-                );
+                let permit = if reader.has_vendor_subscription(&target) {
+                    Ok(None)
+                } else {
+                    gate.acquire(
+                        &gate_key,
+                        &query_epoch,
+                        query_expected,
+                        &stopped,
+                        query_started + Duration::from_secs(2),
+                    )
+                    .map(Some)
+                };
                 sample.result = if let Err(error) = &permit {
                     Err(error.clone())
                 } else {
@@ -251,7 +259,9 @@ impl Worker {
                 );
                 let elapsed = query_finished.duration_since(query_started);
                 let previous_failures = failures;
-                if failure.is_some_and(|e| !e.soft()) {
+                let invalid_vendor_report = reader.has_vendor_subscription(&target)
+                    && failure == Some(Failure::InvalidReply);
+                if failure.is_some_and(|e| !e.soft()) && !invalid_vendor_report {
                     failures = (failures + 1).min(5);
                     reader.clear_sessions();
                 } else {
@@ -263,14 +273,31 @@ impl Worker {
                 let accepted = query_epoch.load(Ordering::Acquire) == query_expected
                     && !stopped.load(Ordering::Acquire);
                 let scheduled_wait = accepted.then(|| {
-                    connection_delay.unwrap_or_else(|| {
+                    if invalid_vendor_report {
+                        return reader
+                            .vendor_invalid_until()
+                            .map_or(Duration::ZERO, |deadline| {
+                                deadline.saturating_duration_since(query_finished)
+                            });
+                    }
+                    let wait = connection_delay.unwrap_or_else(|| {
                         Duration::from_secs(next_poll(
                             failure,
                             controls.interval(),
                             failures,
                             reader.link.subscribed,
                         ))
-                    })
+                    });
+                    if sample.source == Source::VendorHidStatus
+                        && sample.result.is_ok()
+                        && let Some((_, observed)) = sample.value_observation
+                    {
+                        return wait.min(
+                            (observed + vendor_status::STATUS_VALID_FOR)
+                                .saturating_duration_since(query_finished),
+                        );
+                    }
+                    wait
                 });
                 crate::diagnostics::device_query(
                     &sample,
