@@ -50,6 +50,9 @@ enum Command {
     Providers(ProviderCommand),
     /// List compiled protocol templates; no running host is needed.
     Protocols,
+    /// Inspect, register or remove the current-user command search path.
+    #[command(subcommand)]
+    Path(PathCommand),
     /// Manage local device bindings through the running host.
     #[command(subcommand)]
     Profiles(LocalProfileCommand),
@@ -69,6 +72,15 @@ enum DiagnosticsCommand {
         #[arg(long)]
         output: Option<std::path::PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum PathCommand {
+    Status,
+    /// Register this copy of PowerDock for new terminals. Does not require a running host.
+    Install,
+    /// Remove the entry managed by PowerDock and disable automatic registration.
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -359,6 +371,37 @@ pub fn run(args: &[String]) -> i32 {
                 return 3;
             }
         },
+        Command::Path(command) => {
+            if cli.preview && !matches!(command, PathCommand::Status) {
+                emit(
+                    &failure(
+                        "preview_read_only",
+                        "Preview cannot change the command search path",
+                    ),
+                    cli.pretty,
+                );
+                return 3;
+            }
+            let result = match command {
+                PathCommand::Status => crate::command_path::status(),
+                PathCommand::Install => {
+                    crate::command_path::change(crate::command_path::Action::Install)
+                }
+                PathCommand::Remove => {
+                    crate::command_path::change(crate::command_path::Action::Remove)
+                }
+            };
+            return match result {
+                Ok(status) => {
+                    emit(&success(json!(status)), cli.pretty);
+                    0
+                }
+                Err(error) => {
+                    emit(&failure("command_path_failed", error), cli.pretty);
+                    3
+                }
+            };
+        }
         Command::Protocols => {
             emit(
                 &success(json!({"templates":crate::adapters::local_hid::TEMPLATES,
@@ -378,11 +421,12 @@ pub fn run(args: &[String]) -> i32 {
                 "discovery_catalog":{"command":"devices catalog [--cursor TOKEN] [--page-size 1..32]","byte_limit":MAX_BYTES,"revision_checked":true,"deferred_reason":"budget_deferred","hardware_query":false},
                 "device_pagination":{"command":"devices list [--all] --page-size 1..32 [--cursor TOKEN]","byte_limit":MAX_BYTES,"revision_checked":true,"hardware_query":false},
                 "snapshot_reply_byte_limit":super::MAX_SNAPSHOT_BYTES,
-                "operations":["protocols","profiles list","profiles add --interface-id ID [--template TEMPLATE] [--name NAME] [--id ID] [--dry-run]","profiles set --id ID --enabled BOOL","profiles remove --id ID","compatibility","status","devices list [--all]","devices refresh [--id ID]","devices reminder get --id ID","devices reminder set --id ID (--threshold N | --inherit)","settings get","settings set [--threshold N] [--interval N] [--startup BOOL] [--sort battery|type|charging] [--order asc|desc]","app show [--settings|--menu]","app quit","settings general [--language system|zh-CN|en-US] [--theme system|light|dark] [--reduce-motion BOOL] [--show-battery-percentage BOOL] [--auto-check BOOL] [--auto-download BOOL] [--preview-updates BOOL] [--follow-system-proxy BOOL]","updates status|check|download|apply","diagnose [--bluetooth]"],
+                "operations":["path status|install|remove","protocols","profiles list","profiles add --interface-id ID [--template TEMPLATE] [--name NAME] [--id ID] [--dry-run]","profiles set --id ID --enabled BOOL","profiles remove --id ID","compatibility","status","devices list [--all]","devices refresh [--id ID]","devices reminder get --id ID","devices reminder set --id ID (--threshold N | --inherit)","settings get","settings set [--threshold N] [--interval N] [--startup BOOL] [--sort battery|type|charging] [--order asc|desc]","app show [--settings|--menu]","app quit","settings general [--language system|zh-CN|en-US] [--theme system|light|dark] [--reduce-motion BOOL] [--show-battery-percentage BOOL] [--auto-check BOOL] [--auto-download BOOL] [--preview-updates BOOL] [--follow-system-proxy BOOL]","updates status|check|download|apply","diagnose [--bluetooth]"],
                 "battery_readers":crate::settings::Reader::all().iter().filter(|reader| !matches!(reader, crate::settings::Reader::Wgi | crate::settings::Reader::XInput)).map(|reader| reader.id()).collect::<Vec<_>>(),
                 "snapshot_only":["profiles list","status","devices list","devices catalog","settings get","devices reminder get","providers list","updates status"],"unknown_percent":null,
                 "battery":{"schema_version":1,"optional_object":"battery","value_kinds":["reported_percent","ordinal","estimated_percent","unknown","no_battery"],"legacy_percent":"reported only; ordinal and estimates are null","hardware_measurement_time":"null unless provided by device","max_components_per_device":4},
                 "provider_controls":{"commands":["providers list","providers reader --reader ID --enabled BOOL","providers profile --profile ID --enabled BOOL [--experimental]"],"compiled_allowlist":true,"experimental_profiles":crate::settings::Profile::experimental_variants(),"persist_before_apply":true},
+                "command_path":{"commands":["path status","path install","path remove"],"scope":"current_user","automatic":"installed_app_only","portable":"explicit_install","running_host_required":false,"new_terminal_required":true},
                 "local_protocol_profiles":{"commands":["protocols","profiles list","profiles add --interface-id ID [--template TEMPLATE] [--name NAME] [--id ID] [--dry-run]","profiles set --id ID --enabled BOOL","profiles remove --id ID"],"limit":crate::adapters::local_hid::MAX_PROFILES,"scope":"exact_local_interface","templates":crate::adapters::local_hid::TEMPLATES,"persist_before_apply":true,"automatic_template_selection":"unique_candidate_only","hardware_verification":"not_checked"},
                 "sorting":{"default_by":"battery","default_order":"asc","by":["battery","type","charging"],"order":["asc","desc"],"unknown_last":true,"affects_tray_minimum":false},
                 "refresh_is_asynchronous":true,"writes_rejected_in_preview":true,

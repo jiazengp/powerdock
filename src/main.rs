@@ -2,6 +2,7 @@
 mod adapters;
 mod agent;
 mod battery;
+mod command_path;
 mod diagnostics;
 mod discovery;
 mod i18n;
@@ -32,6 +33,13 @@ fn main() {
 fn main_code(args: &[String]) -> i32 {
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(false)
+        .on_after_install_fast_callback(|_| {
+            command_path::lifecycle(command_path::Action::Automatic)
+        })
+        .on_after_update_fast_callback(|_| command_path::lifecycle(command_path::Action::Automatic))
+        .on_before_uninstall_fast_callback(|_| {
+            command_path::lifecycle(command_path::Action::Uninstall)
+        })
         .run();
     if args.iter().any(|arg| arg == "--diagnostics-smoke") {
         diagnostics::record(

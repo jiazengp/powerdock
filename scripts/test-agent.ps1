@@ -9,6 +9,8 @@ function Invoke-AgentCommand {
     $start.CreateNoWindow=$true
     $start.RedirectStandardOutput=$true
     $start.RedirectStandardError=$true
+    $start.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
+    $start.StandardErrorEncoding=[Text.UTF8Encoding]::new($false)
     foreach($argument in $NativeArgs){$start.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::Start($start)
     try {
@@ -24,6 +26,14 @@ function Invoke-AgentCommand {
     } finally {$process.Dispose()}
 }
 $capabilities=Invoke-AgentCommand @('agent','capabilities')
+$originalUserPath=[Environment]::GetEnvironmentVariable('Path','User')
+$commandPath=Invoke-AgentCommand @('agent','path','status')
+if(-not $commandPath.ok -or $commandPath.data.scope -ne 'current_user'){throw 'Command-path status contract changed'}
+foreach($pathAction in @('install','remove')){
+    $blocked=Invoke-AgentCommand @('agent','--preview','path',$pathAction) -ExpectedExit 3
+    if($blocked.error.code -ne 'preview_read_only'){throw 'Preview changed the user command path'}
+}
+if([Environment]::GetEnvironmentVariable('Path','User') -cne $originalUserPath){throw 'Read-only/preview Agent commands changed user PATH'}
 if(-not $capabilities.ok -or -not $capabilities.data.no_mcp){throw 'CLI capabilities are invalid'}
 if($capabilities.data.max_devices -ne 16 -or $capabilities.data.snapshot_reply_byte_limit -ne 131072){throw '16-device preview capacity is not advertised'}
 $protocols=Invoke-AgentCommand @('agent','protocols')

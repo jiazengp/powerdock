@@ -41,6 +41,20 @@ PowerDock 是 Windows 原生的外设电量工具。在任务栏右下角就能�
 
 检查和下载更新默认使用 Windows 系统代理。可在 **设置 → 关于** 调整 **跟随 Windows 系统代理**。
 
+## Agent 命令入口
+
+安装版会在安装和升级时把程序目录加入当前用户的 `PATH`。重新打开终端后，可以在任意目录直接运行：
+
+```powershell
+powerdock agent capabilities
+powerdock agent compatibility
+powerdock agent profiles list
+```
+
+便携版先进入实际程序目录（自更新包为 current 子目录），执行一次 `.\powerdock.exe agent path install` 注册命令入口，再重新打开终端。用 `powerdock agent path status` 检查本副本的注册状态，`powerdock agent path remove` 撤销由 PowerDock 添加的条目并关闭自动注册。再次执行 `agent path install` 可恢复或切换到当前副本。
+
+此功能只修改当前用户的环境变量，无需管理员权限。升级保留入口，卸载只清理 PowerDock 自己添加的条目。原有终端的环境不会被同步修改。
+
 ## 设备访问与隐私
 
 - PowerDock 只读取设备信息和电量。设置和日志都保存在本机。

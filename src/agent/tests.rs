@@ -4,6 +4,14 @@ use clap::Parser;
 use serde_json::json;
 
 #[test]
+fn command_path_management_is_available_without_a_running_host() {
+    for command in ["status", "install", "remove"] {
+        assert!(Cli::try_parse_from(["agent", "path", command]).is_ok());
+    }
+    assert!(Cli::try_parse_from(["agent", "path", "unknown"]).is_err());
+}
+
+#[test]
 fn local_profile_cli_and_wire_contract_use_only_compiled_templates() {
     for arguments in [
         vec!["agent", "protocols"],
