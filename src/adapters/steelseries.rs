@@ -18,10 +18,10 @@ pub struct Profile {
     pub name: &'static str,
     pub command: u8,
     pub wired: bool,
-    layout: Layout,
+    pub(super) layout: Layout,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Layout {
+pub(super) enum Layout {
     Aerox,
     RivalPro,
 }

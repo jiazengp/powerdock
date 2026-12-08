@@ -90,6 +90,22 @@ impl GeneralPatch {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    LocalProfilesGet {},
+    LocalProfileAdd {
+        interface_id: String,
+        template: Option<crate::adapters::local_hid::Template>,
+        name: Option<String>,
+        id: Option<String>,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    LocalProfileSet {
+        id: String,
+        enabled: bool,
+    },
+    LocalProfileRemove {
+        id: String,
+    },
     ProvidersGet {},
     ProviderReaderSet {
         reader: crate::settings::Reader,
@@ -153,10 +169,19 @@ pub enum Operation {
     Quit {},
 }
 impl Operation {
+    pub(crate) fn audit_value(&self) -> Value {
+        match self {
+            Self::LocalProfileAdd { dry_run, .. } => {
+                json!({"operation":"local_profile_add","dry_run":dry_run})
+            }
+            _ => serde_json::to_value(self).unwrap_or(Value::Null),
+        }
+    }
     pub fn snapshot_only(&self) -> bool {
         matches!(
             self,
             Self::Status {}
+                | Self::LocalProfilesGet {}
                 | Self::ProvidersGet {}
                 | Self::Devices { .. }
                 | Self::DevicePage { .. }

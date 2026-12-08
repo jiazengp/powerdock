@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn local_profiles_atomically_persist_and_failed_save_keeps_previous_binding() {
+    use crate::adapters::local_hid::tests::{binding, unknown};
+    let scratch = std::env::temp_dir().join(format!(
+        "PowerDock-local-profiles-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut config = Settings::default();
+    config
+        .providers
+        .local_profiles
+        .push(binding(&unknown("local-save")));
+    save_to(&config, &scratch).unwrap();
+    let mut invalid = config.clone();
+    invalid.providers.local_profiles[0].name = "bad\nname".into();
+    assert!(save_to(&invalid, &scratch).is_err());
+    let (loaded, warning) = load_from(&scratch, &scratch.join("absent"));
+    assert!(warning.is_none());
+    assert_eq!(
+        loaded.providers.local_profiles,
+        config.providers.local_profiles
+    );
+    let directory = scratch.canonicalize().unwrap();
+    assert!(directory.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn device_kind_settings_default_to_auto_and_resolve_conflicting_aliases() {
     let mut settings: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
     assert!(settings.device_kind_overrides.is_empty());

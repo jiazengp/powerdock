@@ -151,6 +151,13 @@ impl Worker {
             let _ = wake_tx.try_send(());
         });
         let gate_key = match &target {
+            Target::Local(t) => t
+                .device
+                .metadata
+                .container
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_else(|| target.id()),
             Target::SteelSeries(t) => t.device.container.clone().unwrap_or_else(|| target.id()),
             Target::VendorStatus(endpoint) => vendor_status::receiver_container(&endpoint.metadata)
                 .map(str::to_ascii_lowercase)
@@ -164,7 +171,8 @@ impl Worker {
                 .unwrap_or_else(|| t.device.gate_key()),
             Target::Hid(d) => d.container.clone().unwrap_or_else(|| target.id()),
             Target::Windows(d) => d.container.clone().unwrap_or_else(|| target.id()),
-        };
+        }
+        .to_ascii_lowercase();
         let thread = thread::spawn(move || {
             let mut reader = initialize();
             let mut timeout = Duration::ZERO;
@@ -288,14 +296,12 @@ impl Worker {
                             reader.link.subscribed,
                         ))
                     });
-                    if sample.source == Source::VendorHidStatus
-                        && sample.result.is_ok()
+                    if sample.result.is_ok()
+                        && let Some(valid_for) = reader.status_valid_for(sample.source)
                         && let Some((_, observed)) = sample.value_observation
                     {
-                        return wait.min(
-                            (observed + vendor_status::STATUS_VALID_FOR)
-                                .saturating_duration_since(query_finished),
-                        );
+                        return wait
+                            .min((observed + valid_for).saturating_duration_since(query_finished));
                     }
                     wait
                 });

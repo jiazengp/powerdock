@@ -7,7 +7,8 @@ pub(super) struct ProtocolRow<Variant> {
     pub(super) variant: Variant,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum UsageMatch {
     Exact { page: u16, usage: u16 },
     VendorDefinedNonZero,

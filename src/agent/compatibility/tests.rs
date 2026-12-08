@@ -1,5 +1,33 @@
 use super::*;
 
+#[test]
+fn local_mapping_diagnostics_show_interface_candidates_and_exact_binding_state() {
+    use crate::adapters::local_hid::tests::{binding, unknown};
+    let metadata = unknown("local-inventory");
+    let mut policy = ProviderPreferences {
+        local_profiles: vec![binding(&metadata)],
+        ..Default::default()
+    };
+    let report = inventory_with(
+        std::slice::from_ref(&metadata),
+        reply(policy.clone()),
+        |_| Ok(None),
+    );
+    let item = &report["interfaces"][0];
+    assert_eq!(item["interface_id"], local_hid::interface_id(&metadata));
+    assert_eq!(item["local_templates"], json!(["rapoo_bb7"]));
+    assert_eq!(item["local_profile"]["descriptor_matches"], true);
+    assert_eq!(item["local_profile"]["reader_enabled"], true);
+    assert_eq!(report["battery_protocol_queried"], false);
+    policy.disabled_readers.insert(Reader::LocalHid);
+    let mut changed = metadata;
+    changed.feature_bytes = 1;
+    let report = inventory_with(&[changed], reply(policy), |_| Ok(None));
+    let item = &report["interfaces"][0];
+    assert_eq!(item["local_profile"]["descriptor_matches"], false);
+    assert_eq!(item["local_profile"]["reader_enabled"], false);
+}
+
 fn reply(policy: ProviderPreferences) -> (Value, i32) {
     (
         json!({"ok":true,"data":{"preferences":policy,"configuration_generation":7}}),

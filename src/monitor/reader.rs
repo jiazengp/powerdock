@@ -3,6 +3,7 @@ use super::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 struct Apartment(bool);
+
 impl Drop for Apartment {
     fn drop(&mut self) {
         if self.0 {
@@ -23,6 +24,7 @@ pub(super) struct Reader {
     hidpp_session: Option<hidpp::Session>,
     session: Option<mchose::Session>,
     vendor_status: Option<vendor_status::Session>,
+    local_hid: Option<local_hid::Session>,
     #[cfg(test)]
     script: Option<Script>,
     apartment: Apartment,
@@ -33,6 +35,7 @@ impl Reader {
         Self {
             session: None,
             vendor_status: None,
+            local_hid: None,
             hidpp_session: None,
             hidpp_identity: None,
             link: system::Link::default(),
@@ -49,6 +52,7 @@ impl Reader {
         Self {
             session: None,
             vendor_status: None,
+            local_hid: None,
             hidpp_session: None,
             hidpp_identity: None,
             link: system::Link::default(),
@@ -65,14 +69,39 @@ impl Reader {
         self.session = None;
         self.hidpp_session = None;
         self.vendor_status = None;
+        self.local_hid = None;
     }
 
     pub(super) fn has_vendor_subscription(&self, target: &Target) -> bool {
-        matches!(target, Target::VendorStatus(_)) && self.vendor_status.is_some()
+        (matches!(target, Target::VendorStatus(_)) && self.vendor_status.is_some())
+            || (matches!(target, Target::Local(t) if t.windows.is_none() && t.standard.is_none())
+                && self
+                    .local_hid
+                    .as_ref()
+                    .is_some_and(local_hid::Session::subscribed))
     }
 
     pub(super) fn vendor_invalid_until(&self) -> Option<std::time::Instant> {
-        self.vendor_status.as_ref()?.invalid_until()
+        self.local_hid
+            .as_ref()
+            .and_then(local_hid::Session::invalid_until)
+            .or_else(|| {
+                self.vendor_status
+                    .as_ref()
+                    .and_then(vendor_status::Session::invalid_until)
+            })
+    }
+
+    pub(super) fn status_valid_for(&self, source: Source) -> Option<Duration> {
+        let subscribed = match source {
+            Source::VendorHidStatus => self.vendor_status.is_some(),
+            Source::LocalHid => self
+                .local_hid
+                .as_ref()
+                .is_some_and(local_hid::Session::subscribed),
+            _ => false,
+        };
+        subscribed.then_some(vendor_status::STATUS_VALID_FOR)
     }
 
     #[cfg(test)]
@@ -82,6 +111,14 @@ impl Reader {
             ..Self::new()
         }
     }
+    #[cfg(test)]
+    pub(super) fn with_local_subscription(session: vendor_status::Session) -> Self {
+        Self {
+            local_hid: Some(local_hid::Session::Listen(session)),
+            ..Self::new()
+        }
+    }
+
     pub(super) fn read(
         &mut self,
         target: &Target,
@@ -98,6 +135,49 @@ impl Reader {
             return script(sample, epoch, expected);
         }
         match target {
+            Target::Local(t) => {
+                let result = (|| {
+                    if t.device.enabled(policy) {
+                        if self.local_hid.is_none() {
+                            let wake = self.link.wake.clone().ok_or_else(|| {
+                                ReadError::new(
+                                    Failure::Unsupported,
+                                    "Local HID worker wake is unavailable",
+                                )
+                            })?;
+                            self.local_hid =
+                                Some(local_hid::Session::open(&t.device, epoch, expected, wake)?);
+                        }
+                        self.local_hid
+                            .as_ref()
+                            .ok_or_else(|| {
+                                ReadError::new(
+                                    Failure::Unsupported,
+                                    "Local HID session unavailable",
+                                )
+                            })?
+                            .observation(&t.device, epoch, expected)
+                            .map(|observation| {
+                                let wake = self.link.wake.clone();
+                                self.link = system::Link::default();
+                                self.link.wake = wake;
+                                self.link.subscribed = self
+                                    .local_hid
+                                    .as_ref()
+                                    .is_some_and(local_hid::Session::subscribed);
+                                sample.source = Source::LocalHid;
+                                sample.value_observation = Some(observation.observed);
+                                observation.reading
+                            })
+                    } else {
+                        Err(ReadError::new(
+                            Failure::Unsupported,
+                            "Local HID profile disabled",
+                        ))
+                    }
+                })();
+                self.fallback(result, t, sample, epoch, expected, policy)
+            }
             Target::VendorStatus(endpoint) => {
                 if self.vendor_status.is_none() {
                     let wake = self.link.wake.clone().ok_or_else(|| {
@@ -299,5 +379,25 @@ impl Reader {
             result = d.query(epoch, expected);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod status_lifetime_tests {
+    use super::*;
+
+    #[test]
+    fn local_status_expiry_does_not_accelerate_output_queries_or_windows_fallback() {
+        let mut reader = Reader::with_local_subscription(vendor_status::Session::with_test_report(
+            vendor_status::Protocol::RapooVt9Pro1k,
+            &[0xbb, 0xb0, 0x42, 0x40, 6, 1, 37],
+        ));
+        assert_eq!(
+            reader.status_valid_for(Source::LocalHid),
+            Some(vendor_status::STATUS_VALID_FOR)
+        );
+        assert_eq!(reader.status_valid_for(Source::Windows), None);
+        reader.local_hid = Some(local_hid::Session::Output);
+        assert_eq!(reader.status_valid_for(Source::LocalHid), None);
     }
 }

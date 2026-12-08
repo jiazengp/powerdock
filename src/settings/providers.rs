@@ -19,6 +19,7 @@ pub enum Reader {
     WindowsMetadata,
     SteelseriesHid,
     VendorHidStatus,
+    LocalHid,
 }
 impl Reader {
     pub fn all() -> &'static [Self] {
@@ -29,6 +30,7 @@ impl Reader {
         match self {
             Self::SteelseriesHid => "steelseries_hid",
             Self::VendorHidStatus => "vendor_hid_status",
+            Self::LocalHid => "local_hid",
             Self::LogitechHidpp => "logitech_hidpp",
             Self::HidStandard => "hid_standard",
             Self::Wgi => "wgi",
@@ -46,6 +48,7 @@ impl Reader {
         Some(match source {
             Source::SteelSeries => Self::SteelseriesHid,
             Source::VendorHidStatus => Self::VendorHidStatus,
+            Source::LocalHid => Self::LocalHid,
             Source::LogitechHidpp => Self::LogitechHidpp,
             Source::HidStandard => Self::HidStandard,
             Source::Wgi => Self::Wgi,
@@ -118,10 +121,13 @@ pub struct ProviderPreferences {
     pub disabled_readers: BTreeSet<Reader>,
     pub disabled_profiles: BTreeSet<Profile>,
     pub enabled_experimental: BTreeSet<Profile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_profiles: Vec<crate::adapters::local_hid::LocalProfile>,
 }
 impl ProviderPreferences {
     pub fn valid(&self) -> bool {
         self.disabled_readers.len() <= 64
+            && crate::adapters::local_hid::valid_profiles(&self.local_profiles)
             && self.disabled_profiles.len() <= 64
             && self.enabled_experimental.len() <= 64
             && self.enabled_experimental.iter().all(|p| p.experimental())
@@ -160,6 +166,7 @@ impl ProviderPreferences {
             return false;
         }
         match source {
+            Source::LocalHid => self.local_profiles.iter().any(|profile| profile.enabled),
             Source::SteelSeries => self.profile(Profile::SteelseriesDirectExperimental),
             Source::VendorHidStatus => {
                 self.profile(Profile::RapooVt9Pro1kExperimental)

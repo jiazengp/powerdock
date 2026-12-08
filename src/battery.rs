@@ -149,12 +149,14 @@ pub enum Source {
     Unknown,
     SteelSeries,
     VendorHidStatus,
+    LocalHid,
 }
 impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Self::SteelSeries => "SteelSeries 电量 · 实验",
             Self::VendorHidStatus => "HID 状态电量（实验）",
+            Self::LocalHid => "本地 HID 电量（实验）",
             Self::LogitechHidpp => "Logitech HID++ 电量",
             Self::HidStandard => "标准 HID 电量",
             Self::Wgi => "Windows 控制器电量",

@@ -298,6 +298,7 @@
   "BudgetDeferredCount": "%{count} 个候选等待读取预算",
   "StatusSteelseriesSource": "SteelSeries 电量 · 实验",
   "StatusVendorHidSource": "HID 状态电量（实验）",
+  "StatusLocalHidSource": "本地 HID 电量（实验）",
   "StatusVendorHidWaiting": "等待近期 HID 电量报告",
   "StatusVendorHidInvalidReport": "HID 电量状态报告无效",
   "StatusVendorHidEndpointChanged": "HID 电量状态接口不可用",

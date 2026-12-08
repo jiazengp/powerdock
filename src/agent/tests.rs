@@ -2,6 +2,82 @@ use super::cli::Cli;
 use super::*;
 use clap::Parser;
 use serde_json::json;
+
+#[test]
+fn local_profile_cli_and_wire_contract_use_only_compiled_templates() {
+    for arguments in [
+        vec!["agent", "protocols"],
+        vec!["agent", "profiles", "list"],
+        vec![
+            "agent",
+            "profiles",
+            "add",
+            "--interface-id",
+            "hid-interface-0123456789abcdef",
+            "--dry-run",
+        ],
+        vec![
+            "agent",
+            "profiles",
+            "add",
+            "--interface-id",
+            "hid-interface-0123456789abcdef",
+            "--template",
+            "rapoo_bb7",
+            "--id",
+            "my-mouse",
+            "--name",
+            "Mouse",
+        ],
+        vec![
+            "agent",
+            "profiles",
+            "set",
+            "--id",
+            "my-mouse",
+            "--enabled",
+            "false",
+        ],
+        vec!["agent", "profiles", "remove", "--id", "my-mouse"],
+    ] {
+        assert!(Cli::try_parse_from(arguments).is_ok());
+    }
+    assert!(
+        Cli::try_parse_from([
+            "agent",
+            "profiles",
+            "add",
+            "--interface-id",
+            "x",
+            "--template",
+            "arbitrary"
+        ])
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<Operation>(
+            json!({"operation":"local_profile_add", "interface_id":"x", "req_hex":"00"})
+        )
+        .is_err()
+    );
+    let operation = Operation::LocalProfileAdd {
+        interface_id: "x".into(),
+        template: None,
+        name: Some("Private device name".into()),
+        id: None,
+        dry_run: true,
+    };
+    let value = serde_json::to_value(&operation).unwrap();
+    assert!(serde_json::from_value::<Operation>(value).is_ok());
+    assert!(
+        !operation
+            .audit_value()
+            .to_string()
+            .contains("Private device name")
+    );
+    assert!(!operation.preview_allowed());
+    assert!(Operation::LocalProfilesGet {}.preview_allowed());
+}
 fn candidates(count: usize) -> Vec<crate::monitor::Candidate> {
     (0..count)
         .map(|i| crate::monitor::Candidate {

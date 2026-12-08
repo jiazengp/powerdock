@@ -26,6 +26,8 @@ function Invoke-AgentCommand {
 $capabilities=Invoke-AgentCommand @('agent','capabilities')
 if(-not $capabilities.ok -or -not $capabilities.data.no_mcp){throw 'CLI capabilities are invalid'}
 if($capabilities.data.max_devices -ne 16 -or $capabilities.data.snapshot_reply_byte_limit -ne 131072){throw '16-device preview capacity is not advertised'}
+$protocols=Invoke-AgentCommand @('agent','protocols')
+if(-not $protocols.ok -or $protocols.data.scope -ne 'exact_local_interface' -or $protocols.data.arbitrary_commands -ne $false -or -not @($protocols.data.templates | Where-Object {$_.id -eq 'rapoo_bb7'}).Count){throw 'Compiled protocol registry contract changed'}
 $invalid=Invoke-AgentCommand @('agent','settings','set','--threshold','101') -ExpectedExit 2
 if($invalid.error.code -ne 'invalid_arguments'){throw 'Invalid argument contract changed'}
 foreach($diagnostic in @(@('agent','--preview','diagnose'),@('agent','--preview','diagnose','--bluetooth'))){
@@ -74,6 +76,12 @@ try {
     if($stale.error.code -ne 'stale_revision'){throw 'Stale catalog revision was accepted'}
     $denied=Invoke-AgentCommand @('agent','--preview','settings','set','--threshold','0') -ExpectedExit 3
     if($denied.error.code -ne 'preview_read_only'){throw 'Preview accepted a real mutation'}
+    $profiles=Invoke-AgentCommand @('agent','--preview','profiles','list')
+    if(-not $profiles.ok -or -not $profiles.data.local_only){throw 'Local profile snapshot contract changed'}
+    foreach($localCommand in @(@('profiles','add','--interface-id','hid-interface-0123456789abcdef','--dry-run'),@('profiles','add','--interface-id','hid-interface-0123456789abcdef'),@('profiles','set','--id','local-test','--enabled','false'),@('profiles','remove','--id','local-test'))){
+        $blocked=Invoke-AgentCommand (@('agent','--preview')+$localCommand) -ExpectedExit 3
+        if($blocked.error.code -ne 'preview_read_only'){throw 'Preview accepted a local protocol mutation'}
+    }
     $noticeDenied=Invoke-AgentCommand @('agent','--preview','notification-test') -ExpectedExit 3
     if($noticeDenied.error.code -ne 'preview_read_only'){throw 'Preview sent a real notification'}
     $overlayDenied=Invoke-AgentCommand @('agent','--preview','settings','general','--overlay-duration','10','--overlay-position','bottom-left','--overlay-transparency','50') -ExpectedExit 3

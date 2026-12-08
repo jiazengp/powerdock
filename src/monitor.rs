@@ -18,7 +18,9 @@ use worker::Worker;
 pub const MAX_PARALLEL_QUERIES: usize = 4;
 
 use crate::{
-    adapters::{device, gatt, hid_standard, hidpp, mchose, steelseries, system, vendor_status},
+    adapters::{
+        device, gatt, hid_standard, hidpp, local_hid, mchose, steelseries, system, vendor_status,
+    },
     battery::{self, Failure, Kind, ReadError, Sample, Source},
     identity::Evidence,
     settings,
@@ -186,6 +188,7 @@ impl Batch {
 fn windows_peripheral(target: &Target) -> Option<&system::Peripheral> {
     match target {
         Target::Windows(p) => Some(p),
+        Target::Local(t) => t.windows.as_ref(),
         Target::Hidpp(t) => t.windows.as_ref(),
         Target::SteelSeries(t) => t.windows.as_ref(),
         Target::Keyboard(t) => t.windows.as_ref(),

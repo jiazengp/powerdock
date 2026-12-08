@@ -9,7 +9,7 @@ impl App {
         if audit {
             crate::diagnostics::record(
                 "operation_requested",
-                serde_json::json!({"request_id":request_id,"operation":operation}),
+                serde_json::json!({"request_id":request_id,"operation":operation.audit_value()}),
             );
         }
         let reply = self.agent_command_inner(operation);
@@ -24,7 +24,15 @@ impl App {
         reply
     }
     pub(super) fn configure_providers(&mut self, next: Settings) -> serde_json::Value {
-        if let Err(error) = settings::save(&next) {
+        self.configure_providers_using(next, settings::save)
+    }
+
+    pub(super) fn configure_providers_using(
+        &mut self,
+        next: Settings,
+        persist: impl FnOnce(&Settings) -> Result<(), String>,
+    ) -> serde_json::Value {
+        if let Err(error) = persist(&next) {
             return agent::failure("settings_save_failed", error);
         }
         let affected = self.controls.apply(next.providers.clone());
@@ -68,6 +76,76 @@ impl App {
             );
         }
         match operation {
+            Operation::LocalProfilesGet {} => {
+                success(json!({"profiles":self.config.providers.local_profiles,
+                "reader_enabled":self.config.providers.reader(settings::Reader::LocalHid),
+                "configuration_generation":self.controls.generation(),"local_only":true,
+                "hardware_verification":"not_checked"}))
+            }
+            Operation::LocalProfileAdd {
+                interface_id,
+                template,
+                name,
+                id,
+                dry_run,
+            } => {
+                let devices = match crate::adapters::device::enumerate() {
+                    Ok(devices) => devices,
+                    Err(error) => return failure("metadata_enumeration_failed", error),
+                };
+                let profile = match crate::adapters::local_hid::prepare(
+                    &devices,
+                    &self.config.providers.local_profiles,
+                    &interface_id,
+                    template,
+                    name,
+                    id,
+                ) {
+                    Ok(profile) => profile,
+                    Err((code, message)) => return failure(code, message),
+                };
+                if dry_run {
+                    return success(
+                        json!({"target_id":profile.target_id(),"profile":profile,"saved":false,"battery_protocol_queried":false,
+                        "hardware_verification":"not_checked"}),
+                    );
+                }
+                let mut next = self.config.clone();
+                next.providers.local_profiles.retain(|p| p.id != profile.id);
+                next.providers.local_profiles.push(profile.clone());
+                let mut reply = self.configure_providers(next);
+                if reply["ok"] == true {
+                    reply["data"]["target_id"] = json!(profile.target_id());
+                    reply["data"]["profile"] = json!(profile);
+                    reply["data"]["reader_enabled"] =
+                        json!(self.config.providers.reader(settings::Reader::LocalHid));
+                    reply["data"]["hardware_verification"] = json!("not_checked");
+                    reply["data"]["local_only"] = json!(true);
+                }
+                reply
+            }
+            Operation::LocalProfileSet { id, enabled } => {
+                let mut next = self.config.clone();
+                let Some(profile) = next
+                    .providers
+                    .local_profiles
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                else {
+                    return failure("local_profile_not_found", "Use an id from profiles list");
+                };
+                profile.enabled = enabled;
+                self.configure_providers(next)
+            }
+            Operation::LocalProfileRemove { id } => {
+                let mut next = self.config.clone();
+                let before = next.providers.local_profiles.len();
+                next.providers.local_profiles.retain(|p| p.id != id);
+                if next.providers.local_profiles.len() == before {
+                    return failure("local_profile_not_found", "Use an id from profiles list");
+                }
+                self.configure_providers(next)
+            }
             Operation::ProvidersGet {} => success(json!({"preferences":self.config.providers,
                 "configuration_generation":self.controls.generation(),
                 "readers":settings::Reader::all().iter().map(|reader| reader.id()).collect::<Vec<_>>(),

@@ -6,7 +6,7 @@ use crate::battery::{self, Failure, Kind, Power, Reading, Value};
 use std::{collections::BTreeMap, time::Duration};
 
 mod subscription;
-pub(crate) use subscription::Session;
+pub(crate) use subscription::{Observation, Session};
 
 #[cfg(test)]
 mod acceptance;

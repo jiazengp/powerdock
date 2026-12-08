@@ -24,6 +24,34 @@
 
 ## 2. 选择最小接入方案
 
+### 通过 Agent 添加本地适配
+
+已有协议模板可以在运行时绑定本机尚未适配的接口。配置由正在运行的后台保存并立即应用，后续启动也会恢复。
+
+```powershell
+.\powerdock.exe agent protocols
+.\powerdock.exe agent compatibility
+.\powerdock.exe agent profiles list
+.\powerdock.exe agent profiles add --interface-id HID_INTERFACE_ID --name "My mouse" --dry-run
+.\powerdock.exe agent profiles add --interface-id HID_INTERFACE_ID --name "My mouse"
+```
+
+从 `compatibility` 选择确切的 `interface_id`，查看它的 `local_templates`。只有一个候选时可省略模板参数。有多个候选时，根据协议资料明确指定 `--template TEMPLATE_ID`，先带 `--dry-run` 检查生成的配置。描述符相似只表示模板候选。创建本地配置后，还需核对实际读数，模板缺失时需要增加协议实现。
+
+添加成功返回配置 `profile.id`、监测 `target_id` 和 `refresh_pending`。后台会重新发现并按现有配额监测，可用 `agent devices catalog` 和 `agent devices list --all` 查看结果，需要时用 `agent devices refresh --id TARGET_ID` 请求刷新。若 `reader_enabled` 为 false，可在确认后用 `agent providers reader --reader local_hid --enabled true` 恢复该读取器。
+
+```powershell
+.\powerdock.exe agent profiles set --id PROFILE_ID --enabled false
+.\powerdock.exe agent profiles set --id PROFILE_ID --enabled true
+.\powerdock.exe agent profiles remove --id PROFILE_ID
+```
+
+用 `profiles add --id PROFILE_ID` 可以原子替换已有配置。保存失败时保留旧配置与会话。更新、关闭或删除会撤销受影响的旧读取，其他配置继续运行。预览模式只允许读取配置，拒绝添加和修改。
+
+本地配置绑定接口的脱敏 ID、VID/PID、Usage、报告长度和容器指纹，最多 16 条。同一个外设容器只允许一个本地配置。端口或接口变化后，重新核对元数据并用原配置 ID 更新。已有内置适配的接口继续使用原 reader/profile 开关。本地适配与现有设备共同使用 16 个活跃名额和 4 路 I/O，超额条目显示为 `budget_deferred`。
+
+配置只引用已编译模板，不能定义原始请求、脚本或 DLL。新映射保持实机状态 `not_checked`，充电状态未知。降级到不支持本地配置的版本前，删除本地配置并恢复 `local_hid` 读取器的默认启用状态。
+
 | 已有证据 | 优先做法 |
 | --- | --- |
 | Windows、标准 BLE 或标准 HID 已提供电量 | 先试现有读取方式，再按实际问题修发现、匹配或解析。 |

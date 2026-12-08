@@ -64,6 +64,7 @@ pub(super) type SteelSeriesTarget = CompositeTarget<device::Device>;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
+    Local(Box<CompositeTarget<local_hid::Endpoint>>),
     SteelSeries(Box<SteelSeriesTarget>),
     VendorStatus(vendor_status::Endpoint),
     Hidpp(Box<HidppTarget>),
@@ -79,6 +80,19 @@ impl Target {
         next: &settings::ProviderPreferences,
     ) -> bool {
         match self {
+            Self::Local(t) => {
+                previous.reader(settings::Reader::LocalHid)
+                    != next.reader(settings::Reader::LocalHid)
+                    || previous
+                        .local_profiles
+                        .iter()
+                        .find(|p| p.id == t.device.profile.id)
+                        != next
+                            .local_profiles
+                            .iter()
+                            .find(|p| p.id == t.device.profile.id)
+                    || previous.changed_for(next, &composite_fallback_sources(t))
+            }
             Self::Mchose(d) => previous.mouse_device_enabled(d) != next.mouse_device_enabled(d),
             Self::VendorStatus(endpoint) => {
                 previous.vendor_status_enabled(endpoint.protocol)
@@ -94,6 +108,12 @@ impl Target {
     }
     pub(super) fn direct_reader_enabled(&self, policy: &settings::ProviderPreferences) -> bool {
         match self {
+            Self::Local(t) => {
+                t.device.enabled(policy)
+                    || composite_fallback_sources(t)
+                        .iter()
+                        .any(|s| policy.source(*s))
+            }
             Self::Keyboard(t) => {
                 policy.keyboard_device_enabled(&t.device)
                     || composite_fallback_sources(t)
@@ -109,6 +129,7 @@ impl Target {
 
     pub(super) fn sources(&self) -> Vec<Source> {
         match self {
+            Self::Local(t) => composite_sources(t, Source::LocalHid),
             Self::SteelSeries(t) => composite_sources(t, Source::SteelSeries),
             Self::VendorStatus(_) => vec![Source::VendorHidStatus],
             Self::Hidpp(t) => composite_sources(t, Source::LogitechHidpp),
@@ -120,6 +141,10 @@ impl Target {
     }
     pub(super) fn matches_interface(&self, interfaces: &[String]) -> bool {
         match self {
+            Self::Local(t) => {
+                device::matches_interface_path(&t.device.metadata.path, interfaces)
+                    || composite_hid_changed(t, interfaces)
+            }
             Self::SteelSeries(t) => {
                 steelseries::matches_interface(&t.device, interfaces)
                     || composite_hid_changed(t, interfaces)
@@ -141,6 +166,7 @@ impl Target {
     }
     pub(super) fn id(&self) -> String {
         match self {
+            Self::Local(t) => t.device.id(),
             Self::SteelSeries(t) => steelseries::id(&t.device),
             Self::VendorStatus(endpoint) => endpoint.id(),
             Self::Hidpp(t) => t
@@ -155,6 +181,7 @@ impl Target {
     }
     pub(super) fn kind(&self) -> Kind {
         match self {
+            Self::Local(t) => t.device.profile.template.descriptor().kind,
             Self::SteelSeries(_) | Self::VendorStatus(_) => Kind::Mouse,
             Self::Hidpp(t) => t.windows.as_ref().map_or(t.device.kind, |p| p.kind),
             Self::Hid(d) => d.kind,
@@ -196,6 +223,7 @@ impl Target {
             },
             id: self.id(),
             name: match self {
+                Self::Local(t) => t.device.profile.name.clone(),
                 Self::SteelSeries(t) => steelseries::profile(&t.device)
                     .map_or_else(|| t.device.product.clone(), |p| p.name.into()),
                 Self::VendorStatus(endpoint) => endpoint.protocol.name().into(),
@@ -209,6 +237,7 @@ impl Target {
                 Self::Windows(d) => d.name.clone(),
             },
             source: match self {
+                Self::Local(_) => Source::LocalHid,
                 Self::SteelSeries(_) => Source::SteelSeries,
                 Self::VendorStatus(_) => Source::VendorHidStatus,
                 Self::Hidpp(_) => Source::LogitechHidpp,
@@ -228,6 +257,7 @@ impl Target {
             value_observation: None,
             components: Vec::new(),
             identity: match self {
+                Self::Local(_) => Evidence::Route(self.id()),
                 Self::SteelSeries(t) => {
                     if steelseries::profile(&t.device).is_some_and(|p| p.wired) {
                         t.device
@@ -444,6 +474,13 @@ pub(super) fn assemble_targets(
                 .map(Target::VendorStatus),
         );
     }
+    if policy.reader(settings::Reader::LocalHid) {
+        for endpoint in local_hid::enumerate_from(hid, &policy.local_profiles) {
+            let container = endpoint.metadata.container.clone();
+            let target = attach_composite(&mut targets, endpoint, container);
+            targets.push(Target::Local(Box::new(target)));
+        }
+    }
     targets
 }
 
@@ -581,7 +618,7 @@ pub(super) fn prioritize_targets(
                 {
                     4
                 }
-                Target::VendorStatus(_) => 4,
+                Target::VendorStatus(_) | Target::Local(_) => 4,
                 Target::Windows(d) if d.kind != Kind::Other => 5,
                 Target::Windows(_) => 6,
             },

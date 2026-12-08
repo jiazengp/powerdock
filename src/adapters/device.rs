@@ -1,4 +1,5 @@
 pub(super) mod feature;
+pub(super) mod output;
 mod overlapped;
 
 pub(crate) fn matches_interface_path(path: &[u16], changed: &[String]) -> bool {

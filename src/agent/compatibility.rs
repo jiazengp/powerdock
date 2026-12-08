@@ -2,7 +2,7 @@
 use crate::{
     adapters::{
         device::{self, Device},
-        hid_standard, hidpp,
+        hid_standard, hidpp, local_hid,
         mchose::profiles::{self as mchose, MouseProtocol},
         steelseries, vendor_status,
     },
@@ -226,6 +226,18 @@ fn interface(
             "input_bytes":d.input_bytes,"output_bytes":d.output_bytes,"feature_bytes":d.feature_bytes,
             "compiled_profile":compiled_profile,
             "qualification":qualification,"assessments":assessments});
+    report["interface_id"] = json!(local_hid::interface_id(d));
+    report["local_templates"] = json!(local_hid::candidates(d));
+    if let Some(profile) = policy.and_then(|p| {
+        p.local_profiles
+            .iter()
+            .find(|profile| profile.interface_id == local_hid::interface_id(d))
+    }) {
+        report["local_profile"] = json!({"id":profile.id,"template":profile.template,
+            "descriptor_matches":profile.matches(d),"enabled":profile.enabled,
+            "reader_enabled":policy.is_some_and(|p| p.reader(Reader::LocalHid)),
+            "compiled_profile_precedence":local_hid::compiled(d),"hardware_verification":"not_checked"});
+    }
     if let Some(fingerprint) = mchose::protocol_fingerprint(d)
         .or_else(|| steelseries::protocol_fingerprint(d))
         .or_else(|| vendor_status::protocol_fingerprint(d))

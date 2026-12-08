@@ -146,6 +146,31 @@ impl Drop for Session {
 }
 
 impl Session {
+    pub(crate) fn open_local(
+        metadata: &crate::adapters::device::Device,
+        protocol: Protocol,
+        generation: &AtomicU64,
+        expected: u64,
+        wake: Wake,
+    ) -> Result<Self, ReadError> {
+        let template = match protocol {
+            Protocol::RapooVt9Pro1k => crate::adapters::local_hid::Template::RapooBb7,
+            Protocol::X23ProReceiver => crate::adapters::local_hid::Template::X23Status32,
+        };
+        if !template.accepts(metadata) {
+            return Err(unavailable());
+        }
+        Self::subscribe(
+            metadata,
+            protocol,
+            generation,
+            expected,
+            Instant::now() + Duration::from_secs(2),
+            wake,
+            Inbox::default(),
+        )
+    }
+
     pub(crate) fn open(
         endpoint: &Endpoint,
         generation: &AtomicU64,
@@ -378,8 +403,13 @@ impl Session {
 
     #[cfg(test)]
     pub(crate) fn with_test_report(protocol: Protocol, bytes: &[u8]) -> Self {
+        Self::with_test_report_at(protocol, bytes, Instant::now())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_report_at(protocol: Protocol, bytes: &[u8], at: Instant) -> Self {
         let mut inbox = Inbox::default();
-        assert!(inbox.accept(protocol, bytes, (crate::settings::now(), Instant::now())));
+        assert!(inbox.accept(protocol, bytes, (crate::settings::now(), at)));
         Self {
             inbox: Arc::new(Mutex::new(inbox)),
             _subscription: None,

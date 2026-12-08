@@ -298,6 +298,7 @@
   "BudgetDeferredCount": "%{count} candidates deferred by the read budget",
   "StatusSteelseriesSource": "SteelSeries battery · experimental",
   "StatusVendorHidSource": "HID battery status (experimental)",
+  "StatusLocalHidSource": "Local HID battery (experimental)",
   "StatusVendorHidWaiting": "Waiting for a recent HID battery report",
   "StatusVendorHidInvalidReport": "Invalid HID battery status report",
   "StatusVendorHidEndpointChanged": "HID battery status interface unavailable",

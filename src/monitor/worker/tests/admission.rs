@@ -1,6 +1,109 @@
 use super::*;
 
 #[test]
+fn a_local_passive_report_expires_without_another_callback_or_refresh() {
+    use crate::adapters::local_hid::tests::{binding, unknown};
+    let metadata = unknown("local-expiry");
+    let policy = settings::ProviderPreferences {
+        local_profiles: vec![binding(&metadata)],
+        ..Default::default()
+    };
+    let target = crate::monitor::discovery::assemble_targets(
+        &[metadata],
+        vec![],
+        |_, _| vec![],
+        vec![],
+        &policy,
+    )
+    .remove(0);
+    let fixture = Fixture::with_policy(std::slice::from_ref(&target), policy);
+    let worker = Worker::start(
+        target.clone(),
+        fixture.publisher.clone(),
+        fixture.controls.clone(),
+        fixture.gate.clone(),
+        None,
+        false,
+        move || {
+            Reader::with_local_subscription(vendor_status::Session::with_test_report_at(
+                vendor_status::Protocol::RapooVt9Pro1k,
+                &[0xbb, 0xb0, 0x42, 0x40, 6, 1, 37],
+                Instant::now() - vendor_status::STATUS_VALID_FOR + Duration::from_millis(500),
+            ))
+        },
+    );
+    fixture.expect_percent(&target.id(), 37);
+    until(|| {
+        fixture
+            .sample(&target.id())
+            .result
+            .is_err_and(|error| error.code() == Failure::SleepSuspected)
+    });
+    drop(worker);
+    fixture.expect_idle();
+}
+
+#[test]
+fn second_brands_use_real_reader_and_worker_with_buffered_local_reports() {
+    use crate::adapters::local_hid::tests::{binding, unknown};
+    let devices = [unknown("local-brand-one"), unknown("local-brand-two")];
+    let policy = settings::ProviderPreferences {
+        local_profiles: devices.iter().map(binding).collect(),
+        ..Default::default()
+    };
+    let targets = crate::monitor::discovery::assemble_targets(
+        &devices,
+        vec![],
+        |_, _| vec![],
+        vec![],
+        &policy,
+    );
+    let fixture = Fixture::with_policy(&targets, policy);
+    let epoch = AtomicU64::new(1);
+    let stopped = AtomicBool::new(false);
+    let occupied: Vec<_> = (0..MAX_PARALLEL_QUERIES)
+        .map(|i| {
+            fixture
+                .gate
+                .acquire(
+                    &format!("local-occupied-{i}"),
+                    &epoch,
+                    1,
+                    &stopped,
+                    Instant::now() + WAIT,
+                )
+                .unwrap()
+        })
+        .collect();
+    let workers: Vec<_> = targets
+        .iter()
+        .enumerate()
+        .map(|(index, target)| {
+            Worker::start(
+                target.clone(),
+                fixture.publisher.clone(),
+                fixture.controls.clone(),
+                fixture.gate.clone(),
+                None,
+                false,
+                move || {
+                    Reader::with_local_subscription(vendor_status::Session::with_test_report(
+                        vendor_status::Protocol::RapooVt9Pro1k,
+                        &[0xbb, 0xb0, 0x42, 0x40, 6, 1, 37 + index as u8],
+                    ))
+                },
+            )
+        })
+        .collect();
+    for (index, target) in targets.iter().enumerate() {
+        fixture.expect_percent(&target.id(), 37 + index as u8);
+    }
+    assert_eq!(fixture.gate.queued_waiters(), 0);
+    drop((workers, occupied));
+    fixture.expect_idle();
+}
+
+#[test]
 fn a_buffered_vendor_report_is_published_while_all_io_lanes_are_occupied() {
     let protocol = vendor_status::Protocol::RapooVt9Pro1k;
     let metadata = vendor_status::tests::endpoint(protocol, "buffered");

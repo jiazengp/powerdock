@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn failed_local_profile_persistence_leaves_effective_policy_and_settings_unchanged() {
+    use crate::adapters::local_hid::tests::{binding, unknown};
+    let mut app = app();
+    app.config
+        .providers
+        .local_profiles
+        .push(binding(&unknown("save-failed")));
+    app.controls.apply(app.config.providers.clone());
+    let previous = serde_json::to_value(&app.config).unwrap();
+    let generation = app.controls.generation();
+    let mut next = app.config.clone();
+    next.providers.local_profiles[0].enabled = false;
+    let reply = app.configure_providers_using(next, |_| Err("injected write failure".into()));
+    assert_eq!(reply["error"]["code"], "settings_save_failed");
+    assert_eq!(serde_json::to_value(&app.config).unwrap(), previous);
+    assert_eq!(app.controls.generation(), generation);
+    assert_eq!(app.controls.policy(), app.config.providers);
+}
+
+#[test]
 fn pending_device_snapshot_has_no_failure_code() {
     let mut app = app();
     app.devices.truncate(1);
@@ -21,6 +41,20 @@ fn preview_rejects_every_mutation_without_config_changes_or_hardware_work() {
     let (tx, rx) = mpsc::sync_channel(4);
     app.tx = Some(tx);
     for operation in [
+        Operation::LocalProfileAdd {
+            interface_id: "synthetic".into(),
+            template: None,
+            name: None,
+            id: None,
+            dry_run: false,
+        },
+        Operation::LocalProfileSet {
+            id: "synthetic".into(),
+            enabled: false,
+        },
+        Operation::LocalProfileRemove {
+            id: "synthetic".into(),
+        },
         Operation::ProviderReaderSet {
             reader: settings::Reader::MchoseHid,
             enabled: false,

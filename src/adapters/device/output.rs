@@ -1,0 +1,102 @@
+//! Shared bounded Output -> Input transaction for compiled codecs.
+use super::{Device, Handle, Reply};
+use crate::battery::Reading;
+use std::{
+    mem::{size_of, zeroed},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
+use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
+#[cfg(test)]
+mod tests;
+
+struct Descriptor(PHIDP_PREPARSED_DATA);
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        unsafe {
+            HidD_FreePreparsedData(self.0);
+        }
+    }
+}
+
+pub(in crate::adapters) fn query(
+    device: &Device,
+    report_id: u8,
+    request: Vec<u8>,
+    epoch: &AtomicU64,
+    expected: u64,
+    deadline: Instant,
+    mut parse: impl FnMut(&[u8]) -> Result<Option<Reading>, String>,
+) -> Result<Reading, String> {
+    let check = || -> Result<(), String> {
+        if epoch.load(Ordering::Acquire) != expected {
+            Err("cancelled: HID transaction epoch".into())
+        } else if Instant::now() >= deadline {
+            Err("timeout: HID transaction deadline".into())
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    if request.len() != usize::from(device.output_bytes) || request.first() != Some(&report_id) {
+        return Err("unsupported: HID request shape".into());
+    }
+    let handle = Handle::open_status(device, "无法访问 HID 状态接口")?;
+    let mut attributes: HIDD_ATTRIBUTES = unsafe { zeroed() };
+    attributes.Size = size_of::<HIDD_ATTRIBUTES>() as u32;
+    if !unsafe { HidD_GetAttributes(handle.0, &mut attributes) }
+        || attributes.VendorID != device.vendor_id
+        || attributes.ProductID != device.product_id
+    {
+        return Err("unsupported: HID endpoint identity changed".into());
+    }
+    let mut preparsed = 0;
+    if !unsafe { HidD_GetPreparsedData(handle.0, &mut preparsed) } {
+        return Err("unsupported: HID descriptor unavailable".into());
+    }
+    let descriptor = Descriptor(preparsed);
+    let mut caps: HIDP_CAPS = unsafe { zeroed() };
+    if unsafe { HidP_GetCaps(descriptor.0, &mut caps) } != HIDP_STATUS_SUCCESS
+        || caps.UsagePage != device.usage_page
+        || caps.Usage != device.usage
+        || caps.InputReportByteLength != device.input_bytes
+        || caps.OutputReportByteLength != device.output_bytes
+        || caps.FeatureReportByteLength != device.feature_bytes
+    {
+        return Err("unsupported: HID descriptor changed".into());
+    }
+    let mut input = vec![0; usize::from(caps.InputReportByteLength)];
+    let mut output = vec![0; usize::from(caps.OutputReportByteLength)];
+    for (kind, buffer) in [(HidP_Input, &mut input), (HidP_Output, &mut output)] {
+        if unsafe {
+            HidP_InitializeReportForID(
+                kind,
+                report_id,
+                descriptor.0,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+            )
+        } != HIDP_STATUS_SUCCESS
+        {
+            return Err("unsupported: HID report ID not declared".into());
+        }
+    }
+    check()?;
+    handle.flush("清理过期 HID 状态失败")?;
+    let output_len = request.len();
+    let (mut read, written) = Reply::request(&handle, input, request, deadline, check)?;
+    if written != output_len {
+        return Err("invalid_reply: incomplete HID output".into());
+    }
+    for _ in 0..8 {
+        let bytes = read.next_frame()?;
+        if bytes.is_empty() {
+            return Err("disconnected: HID status closed".into());
+        }
+        if let Some(reading) = parse(bytes)? {
+            check()?;
+            return Ok(reading);
+        }
+    }
+    Err("invalid_reply: HID status frame budget".into())
+}

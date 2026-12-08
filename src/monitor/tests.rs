@@ -1,5 +1,7 @@
 #[path = "tests/discovery.rs"]
 mod candidate_tests;
+#[path = "tests/local_profiles.rs"]
+mod local_profile_tests;
 #[path = "tests/steelseries.rs"]
 mod steelseries_tests;
 

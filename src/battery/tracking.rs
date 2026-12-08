@@ -84,7 +84,7 @@ impl Tracked {
             value_clock,
             received_at: match (successful, sample.source) {
                 // A subscribed reader may publish the same inbox report repeatedly.
-                (true, Source::VendorHidStatus) => Some(value_at),
+                (true, Source::VendorHidStatus | Source::LocalHid) => Some(value_at),
                 (true, _) => Some(sample.at),
                 (false, _) => previous.and_then(|p| p.received_at),
             },
@@ -139,7 +139,7 @@ impl Tracked {
             "freshness":if usable {"fresh"} else if reading.is_some() {"last_known"} else {"unavailable"},
             "external_power":"unknown", "activity":"unknown",
             "connection":self.connection,
-            "evidence_scope":if self.source==Source::MchoseKeyboard {"receiver"} else if matches!(self.source,Source::HidStandard|Source::SteelSeries|Source::VendorHidStatus) {"endpoint"} else if matches!(self.source,Source::Windows|Source::BluetoothGatt|Source::Sennheiser) {"os_profile"} else {"device"},
+            "evidence_scope":if self.source==Source::MchoseKeyboard {"receiver"} else if matches!(self.source,Source::HidStandard|Source::SteelSeries|Source::VendorHidStatus|Source::LocalHid) {"endpoint"} else if matches!(self.source,Source::Windows|Source::BluetoothGatt|Source::Sennheiser) {"os_profile"} else {"device"},
             "source":self.source,
             "source_cache":self.source == Source::Windows,
             "attempted_at":self.observed_at,"received_at":self.received_at,"last_success_at":self.received_at,
