@@ -9,6 +9,7 @@ fn sample(value: Value, source: Source, at: u64) -> Sample {
         at,
         clock: Instant::now(),
         identity: crate::identity::Evidence::Unverified,
+        identity_endpoint: None,
         session: 1,
         reader_epoch: 0,
         connection_epoch: 0,

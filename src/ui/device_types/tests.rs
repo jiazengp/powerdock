@@ -17,6 +17,7 @@ fn sample(id: &str, worker: u64, proof: Evidence, kind: Kind, percent: u8) -> ba
         at: settings::now(),
         clock: Instant::now(),
         identity: proof,
+        identity_endpoint: None,
         session: worker,
         reader_epoch: 1,
         connection_epoch: 0,
@@ -81,6 +82,76 @@ fn request(id: &str, token: &str, choice: &str) -> SetDeviceKind {
         token: token.into(),
         choice: choice.into(),
     }
+}
+
+#[test]
+fn local_fallback_keeps_saved_type_without_granting_it_to_the_private_protocol() {
+    let mut app = app();
+    let proof = Evidence::Strong("local-fallback-container".into());
+    let original = sample("windows-device", 1, proof.clone(), Kind::Mouse, 10);
+    app.config
+        .device_kind_overrides
+        .insert(original.id.clone(), Kind::Headset);
+    let _original = observe(&mut app, vec![original.clone()]);
+    assert_eq!(state(&app, &original.id)["choice"], "headset");
+
+    let mut fallback = sample("local-worker", 2, proof, Kind::Mouse, 10);
+    fallback.source = Source::Windows;
+    fallback.identity_endpoint = Some(original.id.clone());
+    let _fallback = observe(&mut app, vec![fallback]);
+    assert_eq!(app.devices.len(), 1);
+    assert_eq!(state(&app, &original.id)["choice"], "headset");
+    assert_eq!(state(&app, &original.id)["connection_only"], false);
+    assert_eq!(
+        app.latest.lock().unwrap().as_ref().unwrap().devices[0].id,
+        "local-worker"
+    );
+
+    let mut private = sample(
+        "local-worker",
+        2,
+        Evidence::Route("local-worker".into()),
+        Kind::Mouse,
+        37,
+    );
+    private.source = Source::LocalHid;
+    let _private = observe(&mut app, vec![private]);
+    assert_eq!(app.devices.len(), 1);
+    assert_eq!(state(&app, "local-worker")["choice"], "auto");
+    assert_eq!(state(&app, "local-worker")["connection_only"], true);
+    assert_eq!(
+        app.config.device_kind_overrides[&original.id],
+        Kind::Headset
+    );
+}
+
+#[test]
+fn changed_fallback_endpoint_invalidates_a_pending_type_save() {
+    let mut app = app();
+    let original = sample(
+        "local-worker",
+        1,
+        Evidence::Strong("container".into()),
+        Kind::Mouse,
+        10,
+    );
+    let _active = observe(&mut app, vec![original.clone()]);
+    let initial = state(&app, &original.id);
+    let mut changed = original.clone();
+    changed.identity_endpoint = Some("different-fallback".into());
+    app.latest
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .update_sample(changed);
+    assert_eq!(
+        app.configure_device_kind(
+            request(&original.id, initial["token"].as_str().unwrap(), "headset"),
+            |_| unreachable!(),
+        ),
+        Err(DeviceKindError::Unavailable)
+    );
 }
 
 #[test]

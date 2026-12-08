@@ -82,7 +82,7 @@ fn local_composites_keep_windows_metadata_and_event_wakes() {
         target,
         &Some(vec!["unrelated".into()])
     ));
-    let reader = crate::monitor::reader::Reader::with_local_subscription(
+    let mut reader = crate::monitor::reader::Reader::with_local_subscription(
         vendor_status::Session::with_test_report(
             vendor_status::Protocol::RapooVt9Pro1k,
             &[0xbb, 0xb0, 0x42, 0x40, 6, 1, 37],
@@ -94,4 +94,12 @@ fn local_composites_keep_windows_metadata_and_event_wakes() {
         reader.status_valid_for(Source::LocalHid),
         Some(vendor_status::STATUS_VALID_FOR)
     );
+    let mut sample = target.sample();
+    let reading = reader
+        .read(target, &mut sample, &AtomicU64::new(1), 1, &policy)
+        .unwrap();
+    assert_eq!(reading.percent(), Some(37));
+    assert_eq!(sample.source, Source::LocalHid);
+    assert!(matches!(sample.identity, Evidence::Route(_)));
+    assert!(sample.identity_endpoint.is_none());
 }

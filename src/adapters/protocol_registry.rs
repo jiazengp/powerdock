@@ -1,7 +1,7 @@
 //! Compiled protocol templates shared by metadata, Agent and native sessions.
 use super::protocol_table::UsageMatch;
 use super::{device, mchose, steelseries, vendor_status};
-use crate::battery::{Kind, Power, Reading};
+use crate::battery::{Failure, Kind, Power, ReadError, Reading};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -155,12 +155,17 @@ impl Template {
         }
     }
 
-    pub(super) fn parse(self, bytes: &[u8]) -> Result<Option<Reading>, String> {
+    pub(super) fn parse(self, bytes: &[u8]) -> Result<Option<Reading>, ReadError> {
         let reading = if let Some(profile) = self.steelseries() {
             steelseries::parse(profile, bytes)?
         } else if self == Self::MchoseA7 {
             mchose::a7::parse(bytes)
-                .map_err(|e| e.to_string())?
+                .map_err(|error| match error {
+                    mchose::a7::ParseError::Busy => ReadError::new(Failure::Busy, mchose::a7::BUSY),
+                    mchose::a7::ParseError::Invalid(message) => {
+                        ReadError::new(Failure::InvalidReply, message)
+                    }
+                })?
                 .map(Into::into)
         } else {
             return Err("unsupported: template is not an Output query".into());

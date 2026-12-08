@@ -219,14 +219,7 @@ impl Reader {
                     sample.source = Source::SteelSeries;
                     self.link = system::Link::default();
                 }
-                self.fallback(
-                    result.map_err(ReadError::from),
-                    t,
-                    sample,
-                    epoch,
-                    expected,
-                    policy,
-                )
+                self.fallback(result, t, sample, epoch, expected, policy)
             }
             Target::Hidpp(t) => {
                 if let Some(identity) = &self.hidpp_identity {
@@ -358,6 +351,9 @@ impl Reader {
         expected: u64,
         policy: &settings::ProviderPreferences,
     ) -> Result<battery::Reading, ReadError> {
+        // A local mapping does not prove continuity with its standard fallback.
+        // Keep the fallback's observed endpoint separate from the local route.
+        let local = sample.source == Source::LocalHid;
         if result.is_err()
             && let Some(p) = &target.windows
             && self.apartment.0
@@ -370,6 +366,11 @@ impl Reader {
                 expected,
                 policy,
             );
+            if local && result.is_ok() {
+                sample.identity_endpoint = Some(p.id.clone());
+                sample.identity = super::discovery::windows_identity(p);
+                sample.kind = p.kind;
+            }
         }
         if result.is_err()
             && policy.source(Source::HidStandard)
@@ -377,6 +378,11 @@ impl Reader {
         {
             sample.source = Source::HidStandard;
             result = d.query(epoch, expected);
+            if local && result.is_ok() && d.associated {
+                sample.identity_endpoint = Some(d.id.clone());
+                sample.identity = super::discovery::hid_identity(d);
+                sample.kind = d.kind;
+            }
         }
         result
     }

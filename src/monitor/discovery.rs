@@ -256,6 +256,7 @@ impl Target {
             connection_epoch: 0,
             value_observation: None,
             components: Vec::new(),
+            identity_endpoint: None,
             identity: match self {
                 Self::Local(_) => Evidence::Route(self.id()),
                 Self::SteelSeries(t) => {
@@ -278,15 +279,7 @@ impl Target {
                         || Evidence::Route(self.id()),
                         |c| Evidence::Strong(battery::key("container", c)),
                     ),
-                Self::Hid(d) => {
-                    if d.associated {
-                        d.container.as_ref().map_or(Evidence::Unverified, |c| {
-                            Evidence::Strong(battery::key("container", c))
-                        })
-                    } else {
-                        Evidence::Route(self.id())
-                    }
-                }
+                Self::Hid(d) => hid_identity(d),
                 Self::Mchose(d) if mchose::profiles::mouse_wired(d) => {
                     d.container.as_ref().map_or(Evidence::Unverified, |c| {
                         Evidence::Strong(battery::key("container", c))
@@ -302,12 +295,26 @@ impl Target {
                 Self::Mchose(_) | Self::Keyboard(_) | Self::VendorStatus(_) => {
                     Evidence::Route(self.id())
                 }
-                Self::Windows(d) => d.container.as_ref().map_or(Evidence::Unverified, |c| {
-                    Evidence::Strong(battery::key("container", c))
-                }),
+                Self::Windows(d) => windows_identity(d),
             },
             result: Err(ReadError::pending()),
         }
+    }
+}
+
+pub(super) fn windows_identity(device: &system::Peripheral) -> Evidence {
+    device.container.as_ref().map_or(Evidence::Unverified, |c| {
+        Evidence::Strong(battery::key("container", c))
+    })
+}
+
+pub(super) fn hid_identity(device: &hid_standard::Device) -> Evidence {
+    if device.associated {
+        device.container.as_ref().map_or(Evidence::Unverified, |c| {
+            Evidence::Strong(battery::key("container", c))
+        })
+    } else {
+        Evidence::Route(device.id.clone())
     }
 }
 

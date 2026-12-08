@@ -179,6 +179,23 @@ fn output_templates_reuse_codecs_and_keep_unverified_power_unknown() {
 }
 
 #[test]
+fn local_a7_reply_errors_preserve_soft_busy_and_invalid_reply_codes() {
+    use crate::battery::Failure;
+
+    let mut frame = [0; 64];
+    frame[..10].copy_from_slice(&[0x4d, 1, 1, 1, 0, 9, 0, 0, 0xff, 0]);
+    let error = Template::MchoseA7.parse(&frame).unwrap_err();
+    assert_eq!(error.code(), Failure::Busy);
+    assert!(error.code().soft());
+    assert_eq!(error.message(), crate::adapters::mchose::a7::BUSY);
+
+    frame[6] = 1;
+    let error = Template::MchoseA7.parse(&frame).unwrap_err();
+    assert_eq!(error.code(), Failure::InvalidReply);
+    assert!(!error.code().soft());
+}
+
+#[test]
 fn local_steelseries_templates_preserve_all_existing_command_layout_pairs() {
     for (template, pid) in [
         (Template::SteelseriesAerox, 0x1892),

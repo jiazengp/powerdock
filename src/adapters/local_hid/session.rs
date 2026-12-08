@@ -52,8 +52,7 @@ impl Session {
                     expected,
                     Instant::now() + Duration::from_secs(2),
                     |bytes| template.parse(bytes),
-                )
-                .map_err(ReadError::from)?;
+                )?;
                 Ok(vendor_status::Observation {
                     reading,
                     observed: (crate::settings::now(), Instant::now()),

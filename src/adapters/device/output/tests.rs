@@ -25,11 +25,17 @@ fn cancelled_expired_or_malformed_transactions_stop_before_opening_a_handle() {
         Instant::now() + std::time::Duration::from_secs(1),
         |_| panic!("cancelled query reached parser"),
     );
-    assert!(cancelled.unwrap_err().starts_with("cancelled:"));
+    assert_eq!(
+        cancelled.unwrap_err().code(),
+        crate::battery::Failure::Cancelled
+    );
     let expired = query(&metadata, 0, vec![0; 64], &epoch, 2, Instant::now(), |_| {
         panic!("expired query reached parser")
     });
-    assert!(expired.unwrap_err().starts_with("timeout:"));
+    assert_eq!(
+        expired.unwrap_err().code(),
+        crate::battery::Failure::Timeout
+    );
     let malformed = query(
         &metadata,
         0,
@@ -39,5 +45,8 @@ fn cancelled_expired_or_malformed_transactions_stop_before_opening_a_handle() {
         Instant::now() + std::time::Duration::from_secs(1),
         |_| panic!("malformed query reached parser"),
     );
-    assert!(malformed.unwrap_err().starts_with("unsupported:"));
+    assert_eq!(
+        malformed.unwrap_err().code(),
+        crate::battery::Failure::Unsupported
+    );
 }

@@ -55,6 +55,14 @@ try {
     Start-Sleep -Milliseconds 700
     $status=Invoke-AgentCommand @('agent','--preview','status')
     if(-not $status.ok -or -not $status.data.demo -or $status.data.devices.Count -ne 4 -or $status.data.percent -ne 18){throw 'Preview snapshot or lowest-battery selection is incorrect'}
+    foreach($reader in $capabilities.data.battery_readers){
+        $blocked=Invoke-AgentCommand @('agent','--preview','providers','reader','--reader',$reader,'--enabled','true') -ExpectedExit 3
+        if($blocked.error.code -ne 'preview_read_only'){throw "Advertised reader ID $reader was not accepted safely"}
+    }
+    foreach($profile in $capabilities.data.provider_controls.experimental_profiles){
+        $blocked=Invoke-AgentCommand @('agent','--preview','providers','profile','--profile',$profile,'--enabled','true','--experimental') -ExpectedExit 3
+        if($blocked.error.code -ne 'preview_read_only'){throw "Advertised profile ID $profile was not accepted safely"}
+    }
     $devices=Invoke-AgentCommand @('agent','--preview','devices','list')
     if($devices.data.devices.Count -ne 4 -or $devices.data.selected_id -ne 'demo-headset'){throw 'Device-list snapshot differs from the host'}
     $all=Invoke-AgentCommand @('agent','--preview','devices','list','--all')

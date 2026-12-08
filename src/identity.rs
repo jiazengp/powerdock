@@ -95,7 +95,8 @@ pub fn reconcile(
                 .iter_mut()
                 .filter(|s| s.session != 0 && matches!(s.identity, Evidence::Unit(_)) == unit_phase)
             {
-                let resolved = next.resolve(&sample.id, &sample.identity, sample.session)?;
+                let observed = sample.identity_endpoint.as_deref().unwrap_or(&sample.id);
+                let resolved = next.resolve(observed, &sample.identity, sample.session)?;
                 sample.id = resolved.id;
                 changed |= resolved.changed;
             }

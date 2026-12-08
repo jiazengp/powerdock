@@ -172,6 +172,50 @@ fn catalog_pages_measure_serialized_utf8_bytes_including_json_escapes() {
     );
 }
 #[test]
+fn provider_cli_accepts_public_ids_and_existing_kebab_names() {
+    use clap::ValueEnum;
+
+    for reader in crate::settings::Reader::all() {
+        let legacy = reader.to_possible_value().unwrap();
+        let persisted = serde_json::to_value(reader).unwrap();
+        for name in [reader.id(), persisted.as_str().unwrap(), legacy.get_name()] {
+            assert!(
+                Cli::try_parse_from([
+                    "agent",
+                    "providers",
+                    "reader",
+                    "--reader",
+                    name,
+                    "--enabled",
+                    "true"
+                ])
+                .is_ok(),
+                "reader ID {name} should be accepted"
+            );
+        }
+    }
+    for profile in crate::settings::Profile::all() {
+        let persisted = serde_json::to_value(profile).unwrap();
+        let legacy = profile.to_possible_value().unwrap();
+        for name in [persisted.as_str().unwrap(), legacy.get_name()] {
+            assert!(
+                Cli::try_parse_from([
+                    "agent",
+                    "providers",
+                    "profile",
+                    "--profile",
+                    name,
+                    "--enabled",
+                    "false"
+                ])
+                .is_ok(),
+                "profile ID {name} should be accepted"
+            );
+        }
+    }
+}
+
+#[test]
 fn provider_cli_requires_explicit_state_and_compiled_ids() {
     for args in [
         vec!["agent", "providers", "reader", "--reader", "mchose-hid"],

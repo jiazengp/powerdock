@@ -176,6 +176,7 @@ impl SlotEvidence {
             at: self.received.0,
             clock: self.received.1,
             identity: self.unit.evidence(),
+            identity_endpoint: None,
             session,
             reader_epoch: 1,
             connection_epoch: 0,

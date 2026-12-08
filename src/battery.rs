@@ -241,6 +241,9 @@ pub struct Sample {
     pub clock: Instant,
     #[serde(skip)]
     pub identity: crate::identity::Evidence,
+    /// A successful fallback can identify a different endpoint from this worker's route.
+    #[serde(skip)]
+    pub identity_endpoint: Option<String>,
     #[serde(skip)]
     pub session: u64,
     #[serde(skip)]
@@ -325,6 +328,7 @@ pub fn preview_devices() -> Vec<Tracked> {
                 at: crate::settings::now(),
                 clock: std::time::Instant::now(),
                 identity: crate::identity::Evidence::Unverified,
+                identity_endpoint: None,
                 session: 0,
                 reader_epoch: 0,
                 connection_epoch: 0,

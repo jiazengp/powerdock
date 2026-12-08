@@ -1,6 +1,6 @@
 //! Shared bounded Output -> Input transaction for compiled codecs.
 use super::{Device, Handle, Reply};
-use crate::battery::Reading;
+use crate::battery::{ReadError, Reading};
 use std::{
     mem::{size_of, zeroed},
     sync::atomic::{AtomicU64, Ordering},
@@ -26,8 +26,8 @@ pub(in crate::adapters) fn query(
     epoch: &AtomicU64,
     expected: u64,
     deadline: Instant,
-    mut parse: impl FnMut(&[u8]) -> Result<Option<Reading>, String>,
-) -> Result<Reading, String> {
+    mut parse: impl FnMut(&[u8]) -> Result<Option<Reading>, ReadError>,
+) -> Result<Reading, ReadError> {
     let check = || -> Result<(), String> {
         if epoch.load(Ordering::Acquire) != expected {
             Err("cancelled: HID transaction epoch".into())

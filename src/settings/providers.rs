@@ -7,18 +7,30 @@ use std::collections::BTreeSet;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Reader {
+    #[value(alias = "logitech_hidpp")]
     LogitechHidpp,
+    #[value(alias = "hid_standard")]
     HidStandard,
     Wgi,
+    #[value(aliases = ["xinput", "x_input"])]
     XInput,
+    #[value(alias = "mchose_hid")]
     MchoseHid,
+    #[value(alias = "mchose_usb_hid")]
     MchoseUsbHid,
+    #[value(alias = "mchose_keyboard_hid")]
     MchoseKeyboardHid,
+    #[value(alias = "sennheiser_gaia")]
     SennheiserGaia,
+    #[value(alias = "bluetooth_gatt")]
     BluetoothGatt,
+    #[value(alias = "windows_metadata")]
     WindowsMetadata,
+    #[value(alias = "steelseries_hid")]
     SteelseriesHid,
+    #[value(alias = "vendor_hid_status")]
     VendorHidStatus,
+    #[value(alias = "local_hid")]
     LocalHid,
 }
 impl Reader {
@@ -68,17 +80,29 @@ impl Reader {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Profile {
+    #[value(alias = "logitech_hidpp_experimental")]
     LogitechHidppExperimental,
+    #[value(alias = "hid_standard_experimental")]
     HidStandardExperimental,
+    #[value(alias = "bas11_experimental")]
     Bas11Experimental,
+    #[value(alias = "mchose_a7")]
     MchoseA7,
+    #[value(alias = "mchose_yjx_experimental")]
     MchoseYjxExperimental,
+    #[value(alias = "mchose_keyboard")]
     MchoseKeyboard,
+    #[value(alias = "mchose_sinowealth_experimental")]
     MchoseSinowealthExperimental,
+    #[value(alias = "sennheiser_momentum4")]
     SennheiserMomentum4,
+    #[value(alias = "sennheiser_family_experimental")]
     SennheiserFamilyExperimental,
+    #[value(alias = "steelseries_direct_experimental")]
     SteelseriesDirectExperimental,
+    #[value(alias = "rapoo_vt9_pro1k_experimental")]
     RapooVt9Pro1kExperimental,
+    #[value(alias = "eweadn_x23_pro_receiver_experimental")]
     EweadnX23ProReceiverExperimental,
 }
 impl Profile {

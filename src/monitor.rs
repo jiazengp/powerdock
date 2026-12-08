@@ -61,7 +61,10 @@ impl Snapshot {
 
     pub(crate) fn update_sample(&mut self, sample: Sample) {
         if let Some(entry) = self.devices.iter_mut().find(|entry| entry.id == sample.id) {
-            if entry.session != sample.session || entry.identity != sample.identity {
+            if entry.session != sample.session
+                || entry.identity != sample.identity
+                || entry.identity_endpoint != sample.identity_endpoint
+            {
                 self.identity_revision += 1;
             }
             *entry = sample;

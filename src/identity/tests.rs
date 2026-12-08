@@ -46,6 +46,7 @@ fn sample(id: &str, proof: Evidence) -> battery::Sample {
         at: 100,
         clock: std::time::Instant::now(),
         identity: proof,
+        identity_endpoint: None,
         session: 1,
         reader_epoch: 1,
         connection_epoch: 0,
@@ -59,6 +60,56 @@ fn sample(id: &str, proof: Evidence) -> battery::Sample {
         }),
     }
 }
+#[test]
+fn fallback_identity_keeps_the_monitor_route_without_linking_its_private_protocol() {
+    let mut directory = Some(Directory::default());
+    let proof = Evidence::Strong("container-proof".into());
+    directory
+        .as_mut()
+        .unwrap()
+        .resolve("windows-device", &proof, 1)
+        .unwrap();
+    let mut config = settings::Settings::default();
+    config
+        .configure_device_threshold("windows-device", Some(0))
+        .unwrap();
+    config.alert_memory("windows-device").sent(100);
+
+    let mut fallback = sample("local-worker", proof);
+    fallback.identity_endpoint = Some("windows-device".into());
+    let mut samples = [fallback];
+    let reconciled = reconcile(
+        &mut directory,
+        &mut config,
+        &mut samples,
+        |_| Ok(()),
+        |_| Ok(()),
+    );
+    assert_eq!(samples[0].id, "windows-device");
+    assert_eq!(reconciled.endpoints["windows-device"], ["local-worker"]);
+    assert_eq!(config.threshold_for(&samples[0].id), 0);
+    assert!(config.alert_memory(&samples[0].id).latched);
+    assert_eq!(
+        directory.as_ref().unwrap().canonical("local-worker"),
+        "local-worker"
+    );
+
+    let mut samples = [sample(
+        "local-worker",
+        Evidence::Route("local-worker".into()),
+    )];
+    reconcile(
+        &mut directory,
+        &mut config,
+        &mut samples,
+        |_| Ok(()),
+        |_| Ok(()),
+    );
+    assert_eq!(samples[0].id, "local-worker");
+    assert_eq!(config.threshold_for(&samples[0].id), config.threshold);
+    assert!(!config.alert_memory(&samples[0].id).latched);
+}
+
 #[test]
 fn missing_current_evidence_keeps_persisted_alias_and_its_disabled_reminder() {
     let mut directory = Directory::default();

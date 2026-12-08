@@ -166,15 +166,17 @@ fn unrelated_reports_and_ambiguous_layouts_cannot_become_battery_values() {
 fn cancellation_and_expiry_precede_any_native_open_or_submission() {
     let d = interface("never-open", 0x1890);
     let epoch = AtomicU64::new(2);
-    assert!(
+    assert_eq!(
         query(&d, &epoch, 1, Instant::now() + Duration::from_secs(2))
             .unwrap_err()
-            .starts_with("cancelled:")
+            .code(),
+        battery::Failure::Cancelled
     );
-    assert!(
+    assert_eq!(
         query(&d, &epoch, 2, Instant::now() - Duration::from_millis(1))
             .unwrap_err()
-            .starts_with("timeout:")
+            .code(),
+        battery::Failure::Timeout
     );
 }
 
