@@ -20,6 +20,13 @@ pwsh -NoProfile -File scripts/build/build.ps1
 pwsh -NoProfile -File scripts/dev/install-hooks.ps1
 ```
 
+更新卡片的 mock 测试覆盖中英文、浅深主题和减少动画；加 `--keep-open` 可保留下载中预览窗口：
+
+```powershell
+pwsh -NoProfile -File scripts/test/test-ui.ps1 -Executable target/release/ui/PowerDockUI.exe -Pages updates
+./target/release/ui/PowerDockUI.exe --preview --smoke-updates --keep-open --theme light
+```
+
 发布相关：
 
 ```powershell

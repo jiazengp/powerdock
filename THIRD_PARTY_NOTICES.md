@@ -21,7 +21,7 @@ Cargo.lock records the exact dependency versions; each dependency retains its up
 
 The modern C++/WinUI frontend is adapted from Microsoft WindowsAppSDK-Samples, pinned to f1be017f26a0feae4c8dc805748eab0a1f7b4fc6. Its MIT notice is retained as ui/UPSTREAM-LICENSE.txt; see ui/SOURCE.md. NuGet transitive versions are in ui/packages.lock.json. The build script copies provided package redistribution notices into the runtime licenses/ directory.
 
-Rust dependency license notices are retained under vendor/dependency-licenses/. The tray uses the documented Mouse glyph U+E962 from Windows 11 installed Segoe Fluent Icons, . Font files are not copied or redistributed. Dynamic level coloring and composition are this project's code.
+Rust dependency license notices are retained under vendor/dependency-licenses/. The tray uses the documented Mouse glyph U+E962 from Windows 11's installed Segoe Fluent Icons. Font files are not copied or redistributed. Dynamic level coloring and composition are this project's code.
 
 The v0.2 system battery provider references the MIT-licensed HaloBattery provider architecture and Bluetooth/PnP metadata approach at commit 2251f0534a8e886c9692ead42056059b4f69d8c0. The original MIT notice is retained in vendor/HALOBATTERY-MIT.txt. The Rust implementation uses the existing Microsoft windows-rs bindings directly. No Solaar GPL implementation or unlicensed candidate code is included.
 
@@ -40,9 +40,9 @@ v0.3 uses Velopack 1.3.39-g8d2844f (MIT) for native delta/installer support, zip
 
 Starward (Scighost, MIT, df8ae07b5ad4c9c6cb70d288488ce8073ce01478) informed General/About information structure and update states. No Starward code, artwork or private Windows hooks are distributed. New native caption and MRT handling use public Microsoft APIs independently.
 
-## Fluent System Icons application icon
+## Fluent System Icons assets
 
-The PowerDock application tile incorporates Microsoft's Battery Charge 24 Filled SVG from `microsoft/fluentui-system-icons`, commit `67e6dec1ee956af3ab4c746a2b3bb6a2e5520a44`, recolored on a PowerDock blue tile. The cards also use the Flash 16 Filled SVG geometry from the same commit for the solid charging bolt. Original SVGs and source links are retained under assets/. The MIT license is retained in `assets/FLUENT-ICONS-LICENSE.txt` and packaged UI licenses.
+The previous application icon used Microsoft's Battery Charge 24 Filled SVG from `microsoft/fluentui-system-icons`, commit `67e6dec1ee956af3ab4c746a2b3bb6a2e5520a44`. The current application icon uses original geometry; the MIT license remains in `assets/FLUENT-ICONS-LICENSE.txt` and packaged UI licenses. The cards use the Flash 16 Filled SVG geometry from the same commit for the solid charging bolt.
 
 `winresource` (MIT) is a build-only resource compiler helper. Python resvg/Pillow are used only to regenerate committed icon assets, and are not part of the installed application runtime.
 
