@@ -24,6 +24,7 @@ impl Language {
             Self::Chinese => "zh-CN",
             Self::English => "en-US",
             Self::System => {
+                // SAFETY: GetUserDefaultUILanguage takes no pointers and returns the calling user's language id.
                 if unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x03ff
                     == 4
                 {

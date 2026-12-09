@@ -18,6 +18,7 @@ fn pipe() -> (Handle, File) {
         NEXT_ID.fetch_add(1, Ordering::Relaxed)
     );
     let path = name.encode_utf16().chain([0]).collect::<Vec<_>>();
+    // SAFETY: the pipe name is a NUL-terminated wide string and the returned handle is owned by Handle.
     let server = Handle(unsafe {
         CreateNamedPipeW(
             path.as_ptr(),
@@ -37,6 +38,7 @@ fn pipe() -> (Handle, File) {
         error("CreateNamedPipeW")
     );
     // Open the client before the first server I/O, connecting the local pipe.
+    // SAFETY: path is a NUL-terminated wide string that stays alive for the call.
     let client = unsafe {
         CreateFileW(
             path.as_ptr(),
@@ -49,6 +51,7 @@ fn pipe() -> (Handle, File) {
         )
     };
     assert_ne!(client, INVALID_HANDLE_VALUE, "{}", error("CreateFileW"));
+    // SAFETY: client is a valid CreateFileW handle whose ownership transfers to File here.
     let client = unsafe { File::from_raw_handle(client.cast()) };
     (server, client)
 }
@@ -59,6 +62,7 @@ fn rearmed_read_and_cancelled_read_do_not_lose_the_next_frame() {
     let deadline = Instant::now() + Duration::from_secs(2);
     let (cancelled, _) = Reply::request(&server, vec![0; 1], vec![1], deadline, || Ok(())).unwrap();
     assert_eq!(
+        // SAFETY: cancelled.read.event.0 is the event handle owned by the live Pending.
         unsafe { WaitForSingleObject(cancelled.read.event.0, 0) },
         WAIT_TIMEOUT
     );

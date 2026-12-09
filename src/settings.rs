@@ -448,6 +448,7 @@ pub(crate) fn atomic_write(
         .and_then(|_| file.sync_all())
         .map_err(|e| e.to_string())?;
     drop(file);
+    // SAFETY: both paths are temporary NUL-terminated wide strings that live for the call.
     let success = unsafe {
         MoveFileExW(
             wide(&temp).as_ptr(),

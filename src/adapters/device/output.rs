@@ -2,7 +2,7 @@
 use super::{Device, Handle, Reply};
 use crate::battery::{ReadError, Reading};
 use std::{
-    mem::{size_of, zeroed},
+    mem::size_of,
     sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
@@ -13,6 +13,7 @@ mod tests;
 struct Descriptor(PHIDP_PREPARSED_DATA);
 impl Drop for Descriptor {
     fn drop(&mut self) {
+        // SAFETY: Descriptor owns the preparsed data returned by HidD_GetPreparsedData and frees it once.
         unsafe {
             HidD_FreePreparsedData(self.0);
         }
@@ -42,8 +43,11 @@ pub(in crate::adapters) fn query(
         return Err("unsupported: HID request shape".into());
     }
     let handle = Handle::open_status(device, "无法访问 HID 状态接口")?;
-    let mut attributes: HIDD_ATTRIBUTES = unsafe { zeroed() };
-    attributes.Size = size_of::<HIDD_ATTRIBUTES>() as u32;
+    let mut attributes = HIDD_ATTRIBUTES {
+        Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: handle.0 is a live HID handle and attributes is a writable local whose Size field is already set.
     if !unsafe { HidD_GetAttributes(handle.0, &mut attributes) }
         || attributes.VendorID != device.vendor_id
         || attributes.ProductID != device.product_id
@@ -51,11 +55,13 @@ pub(in crate::adapters) fn query(
         return Err("unsupported: HID endpoint identity changed".into());
     }
     let mut preparsed = 0;
+    // SAFETY: handle.0 is live and preparsed is only written by the API, then handed to the Descriptor guard.
     if !unsafe { HidD_GetPreparsedData(handle.0, &mut preparsed) } {
         return Err("unsupported: HID descriptor unavailable".into());
     }
     let descriptor = Descriptor(preparsed);
-    let mut caps: HIDP_CAPS = unsafe { zeroed() };
+    let mut caps = HIDP_CAPS::default();
+    // SAFETY: descriptor.0 stays valid until the Descriptor guard drops and caps is a live writable buffer.
     if unsafe { HidP_GetCaps(descriptor.0, &mut caps) } != HIDP_STATUS_SUCCESS
         || caps.UsagePage != device.usage_page
         || caps.Usage != device.usage
@@ -68,6 +74,7 @@ pub(in crate::adapters) fn query(
     let mut input = vec![0; usize::from(caps.InputReportByteLength)];
     let mut output = vec![0; usize::from(caps.OutputReportByteLength)];
     for (kind, buffer) in [(HidP_Input, &mut input), (HidP_Output, &mut output)] {
+        // SAFETY: both buffers are exactly the report byte lengths returned by HidP_GetCaps.
         if unsafe {
             HidP_InitializeReportForID(
                 kind,

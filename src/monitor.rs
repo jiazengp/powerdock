@@ -135,6 +135,7 @@ impl Publisher {
             update(snapshot);
         }
         if self.host != 0 {
+            // SAFETY: self.host was captured as a live HWND and PostMessageW only queues a message.
             unsafe {
                 PostMessageW(self.host as HWND, self.message, 0, 0);
             }
@@ -320,12 +321,14 @@ pub fn spawn(
         impl Drop for Com {
             fn drop(&mut self) {
                 if self.0 {
+                    // SAFETY: runs only when CoInitializeEx succeeded on this monitor thread.
                     unsafe {
                         CoUninitialize();
                     }
                 }
             }
         }
+        // SAFETY: initializes the monitor thread's apartment; Com uninitializes once on drop.
         let _com = Com(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
         let dirty = Arc::new(AtomicBool::new(false));
         let changed = dirty.clone();

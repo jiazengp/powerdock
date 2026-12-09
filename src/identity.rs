@@ -65,6 +65,7 @@ pub struct Reconciled {
 fn temporary_id(endpoint: &str, session: u64) -> String {
     static PROCESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let process = PROCESS.get_or_init(|| {
+        // SAFETY: CoCreateGuid has no parameters and returns a new GUID by value.
         unsafe { windows::Win32::System::Com::CoCreateGuid() }
             .map(|id| format!("{id:?}"))
             .unwrap_or_else(|_| {

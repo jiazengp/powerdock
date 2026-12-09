@@ -59,6 +59,7 @@ pub(super) struct Apartment;
 
 impl Apartment {
     pub(super) fn initialize() -> Result<Self, String> {
+        // SAFETY: initializes this thread's COM apartment; Apartment uninitializes it once on drop.
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
             .ok()
             .map_err(|error| {
@@ -70,6 +71,7 @@ impl Apartment {
 
 impl Drop for Apartment {
     fn drop(&mut self) {
+        // SAFETY: paired with the successful CoInitializeEx in Apartment::initialize on this thread.
         unsafe { CoUninitialize() };
     }
 }
@@ -78,6 +80,7 @@ pub(super) struct Descriptor(PHIDP_PREPARSED_DATA);
 
 impl Drop for Descriptor {
     fn drop(&mut self) {
+        // SAFETY: Descriptor owns the preparsed data and frees it exactly once.
         unsafe { HidD_FreePreparsedData(self.0) };
     }
 }
@@ -88,6 +91,7 @@ impl Descriptor {
             return false;
         }
         let mut buffer = [0; CAP_LIMIT as usize];
+        // SAFETY: buffer is CAP_LIMIT octets and the API is told its exact length.
         (unsafe {
             HidP_InitializeReportForID(
                 kind,
@@ -104,6 +108,7 @@ pub(super) fn open_verified(
     endpoint: &device::Device,
     access: u32,
 ) -> Result<(device::Handle, Descriptor), String> {
+    // SAFETY: endpoint.path is a NUL-terminated wide string owned by the caller.
     let raw = unsafe {
         CreateFileW(
             endpoint.path.as_ptr(),
@@ -126,17 +131,20 @@ pub(super) fn open_verified(
         Size: size_of::<HIDD_ATTRIBUTES>() as u32,
         ..Default::default()
     };
+    // SAFETY: handle.0 is a live HID handle and attributes is a writable local with Size set.
     if !unsafe { HidD_GetAttributes(handle.0, &mut attributes) }
         || (attributes.VendorID, attributes.ProductID) != (endpoint.vendor_id, endpoint.product_id)
     {
         return Err("The selected HID identity changed".into());
     }
     let mut preparsed = 0;
+    // SAFETY: handle.0 is live and preparsed is handed to the Descriptor guard.
     if !unsafe { HidD_GetPreparsedData(handle.0, &mut preparsed) } {
         return Err("The selected HID descriptor is unavailable".into());
     }
     let descriptor = Descriptor(preparsed);
     let mut caps = HIDP_CAPS::default();
+    // SAFETY: descriptor.0 stays valid until the Descriptor guard drops.
     if unsafe { HidP_GetCaps(descriptor.0, &mut caps) } != HIDP_STATUS_SUCCESS
         || (caps.UsagePage, caps.Usage) != (endpoint.usage_page, endpoint.usage)
         || (

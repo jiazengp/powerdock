@@ -423,6 +423,7 @@ fn with_hardware_receiver<T>(
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
+            // SAFETY: paired with the successful CoInitializeEx below on this same thread and the guard runs once.
             unsafe { CoUninitialize() };
         }
     }
@@ -439,6 +440,7 @@ fn with_hardware_receiver<T>(
     if receivers.next().is_some() {
         return Err("Use exactly one 046D:C52B for this acceptance test".into());
     }
+    // SAFETY: initializes this test thread's COM apartment, which the Apartment guard uninitializes once.
     if !unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
         return Err("Could not initialize the Windows device apartment".into());
     }

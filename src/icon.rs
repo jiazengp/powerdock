@@ -56,6 +56,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
 fn appearance(dark: bool, hc: bool, percent: Option<u8>, charging: bool) -> Appearance {
+    // SAFETY: GetSysColor reads a system colour value; no pointers or handles are involved.
     let foreground = unsafe {
         if hc {
             GetSysColor(COLOR_WINDOWTEXT)
@@ -153,6 +154,10 @@ struct GlyphMask {
 }
 
 impl GlyphMask {
+    /// # Safety
+    /// dc must be owned by the calling thread with the corresponding 32-bit DIB
+    /// selected. bits must be aligned and exclusively accessible for side * side
+    /// pixels throughout this call; side must be positive and its square fit i32.
     unsafe fn draw(
         dc: HDC,
         bits: *mut u32,
@@ -161,7 +166,8 @@ impl GlyphMask {
         (face, font_height, weight): (&str, i32, u32),
         [max_width, max_height, center_x, center_y]: [f32; 4],
     ) -> Self {
-        unsafe {
+        // SAFETY: the caller owns a DIB section of side*side 32-bit pixels and dc; font/previous handles are locals.
+        let mask = unsafe {
             std::ptr::write_bytes(bits, 0, (side * side) as usize);
             let font = CreateFontW(
                 -font_height,
@@ -198,49 +204,49 @@ impl GlyphMask {
             SelectObject(dc, previous);
             DeleteObject(font);
 
-            let side = side as usize;
-            let mask = std::slice::from_raw_parts(bits, side * side);
-            let mut left = side;
-            let mut top = side;
-            let mut right = 0;
-            let mut bottom = 0;
-            for (y, row) in mask.chunks_exact(side).enumerate() {
-                for (x, pixel) in row.iter().enumerate() {
-                    if *pixel as u8 != 0 {
-                        left = left.min(x);
-                        top = top.min(y);
-                        right = right.max(x + 1);
-                        bottom = bottom.max(y + 1);
-                    }
+            std::slice::from_raw_parts(bits, (side * side) as usize)
+        };
+        let side = side as usize;
+        let mut left = side;
+        let mut top = side;
+        let mut right = 0;
+        let mut bottom = 0;
+        for (y, row) in mask.chunks_exact(side).enumerate() {
+            for (x, pixel) in row.iter().enumerate() {
+                if *pixel as u8 != 0 {
+                    left = left.min(x);
+                    top = top.min(y);
+                    right = right.max(x + 1);
+                    bottom = bottom.max(y + 1);
                 }
             }
-            if right <= left || bottom <= top {
-                return Self::default();
-            }
-            let width = right - left;
-            let height = bottom - top;
-            let mut pixels = Vec::with_capacity(width * height);
-            for y in top..bottom {
-                pixels.extend(
-                    mask[y * side + left..y * side + right]
-                        .iter()
-                        .map(|p| *p as u8),
-                );
-            }
-            let scale = (max_height / height as f32).min(max_width / width as f32);
-            let drawn_width = width as f32 * scale;
-            let drawn_height = height as f32 * scale;
-            Self {
-                pixels,
-                width,
-                height,
-                layout: [
-                    center_x - drawn_width / 2.0,
-                    center_y - drawn_height / 2.0,
-                    drawn_width,
-                    drawn_height,
-                ],
-            }
+        }
+        if right <= left || bottom <= top {
+            return Self::default();
+        }
+        let width = right - left;
+        let height = bottom - top;
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in top..bottom {
+            pixels.extend(
+                mask[y * side + left..y * side + right]
+                    .iter()
+                    .map(|p| *p as u8),
+            );
+        }
+        let scale = (max_height / height as f32).min(max_width / width as f32);
+        let drawn_width = width as f32 * scale;
+        let drawn_height = height as f32 * scale;
+        Self {
+            pixels,
+            width,
+            height,
+            layout: [
+                center_x - drawn_width / 2.0,
+                center_y - drawn_height / 2.0,
+                drawn_width,
+                drawn_height,
+            ],
         }
     }
 
@@ -267,6 +273,7 @@ fn pixels_for(
 ) -> Result<Vec<u32>, String> {
     let number = device.displayed_percentage(show_percentage);
     let percent = device.fill;
+    // SAFETY: every GDI object created here is deleted before return and bits points into the owned DIB section.
     unsafe {
         if !(16..=128).contains(&size) {
             return Err("无效的设备图标尺寸".into());
@@ -385,6 +392,7 @@ pub fn create(
     size: i32,
     show_percentage: bool,
 ) -> Result<HICON, String> {
+    // SAFETY: the pixel buffer matches the DIB dimensions and every created GDI object is deleted.
     unsafe {
         let pixels = pixels_for(device, style, size, show_percentage)?;
         let mut info: BITMAPINFO = zeroed();

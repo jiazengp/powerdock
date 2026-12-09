@@ -32,6 +32,7 @@ impl Field {
         report_type: ReportType,
         bytes: u16,
     ) -> Option<Self> {
+        // SAFETY: cap is a descriptor entry copied by HidP_GetValueCaps; reading the union member selected by IsRange is valid.
         let contains_usage = unsafe {
             if cap.IsRange {
                 let range = cap.Anonymous.Range;
@@ -147,6 +148,7 @@ impl Field {
     ) -> Result<Value, String> {
         self.validate_report(report)?;
         let mut raw = 0;
+        // SAFETY: validate_report checked the report length and preparsed is owned by the caller's Metadata.
         let status = unsafe {
             HidP_GetUsageValue(
                 self.report_type.native(),

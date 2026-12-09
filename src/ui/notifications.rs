@@ -125,6 +125,7 @@ impl App {
                 self.notice_error = None;
                 true
             }
+            // SAFETY: tray_data and the copied title/body live for the synchronous Shell_NotifyIconW call.
             Err(error) => unsafe {
                 settings::log_error(&format!("WinRT 通知失败，使用系统托盘提醒：{error}"));
                 let mut data = self.tray_data();
@@ -144,6 +145,7 @@ impl App {
     }
     pub(super) fn pump_notices(&mut self) {
         self.notice_queue.pump(self.host as usize, &self.config);
+        // SAFETY: self.host is the app's live window; the timer APIs take no pointers.
         unsafe {
             if self.notice_queue.busy() {
                 SetTimer(self.host, TIMER_NOTICE, 200, None);

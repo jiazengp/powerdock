@@ -17,6 +17,7 @@ struct Context {
 struct DispatchGuard<'a>(&'a Context);
 impl Drop for DispatchGuard<'_> {
     fn drop(&mut self) {
+        // SAFETY: the owning thread drops this while the host HWND is alive and only messages are posted.
         unsafe {
             self.0.active.set(false);
             let pending = self.0.deferred.replace(0);
@@ -34,6 +35,7 @@ impl Drop for DispatchGuard<'_> {
     }
 }
 pub fn run(args: &[String]) -> Result<(), String> {
+    // SAFETY: all native handles are locals covering setup and the class is registered once before any message.
     unsafe {
         let _com = notify::Com::initialize()?;
         let demo = args.iter().any(|x| x == "--preview");

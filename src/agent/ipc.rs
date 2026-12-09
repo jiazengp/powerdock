@@ -33,6 +33,7 @@ pub fn reply_limit(tag: usize, operation: &Operation) -> usize {
 
 /// An HWND/PID is not enough: both peers must be processes from this installed executable.
 pub fn same_executable(window: HWND) -> bool {
+    // SAFETY: window is a live HWND supplied by the IPC peer; the process handle opened below is closed before returning.
     unsafe {
         let mut pid = 0;
         if window.is_null() || GetWindowThreadProcessId(window, &mut pid) == 0 {
@@ -57,7 +58,12 @@ struct ReplySlot {
     limit: usize,
     value: RefCell<Option<Value>>,
 }
+/// # Safety
+/// Call only as this window's procedure on its owning thread, with message
+/// pointers valid according to Win32. WM_NCCREATE must supply a live ReplySlot
+/// that remains at the same address until the window has been destroyed.
 unsafe extern "system" fn receive(window: HWND, message: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: message parameters come from Windows for this window and the USERDATA slot pointer is validated before use.
     unsafe {
         if message == WM_NCCREATE {
             let create = &*(lp as *const CREATESTRUCTW);
@@ -100,6 +106,7 @@ fn call_with_snapshot_support(
     preview: bool,
     supports_large_reply: bool,
 ) -> (Value, i32) {
+    // SAFETY: all Win32 buffers are locals that outlive each synchronous call and every opened handle is closed.
     unsafe {
         let host = FindWindowW(
             wide("PowerDock.Host").as_ptr(),
@@ -234,6 +241,7 @@ pub fn send_reply(client: HWND, host: HWND, value: Value, limit: usize) -> bool 
         lpData: bytes.as_ptr().cast_mut().cast(),
     };
     let mut result = 0;
+    // SAFETY: data points to a local COPYDATASTRUCT whose bytes outlive the synchronous send.
     unsafe {
         SendMessageTimeoutW(
             client,

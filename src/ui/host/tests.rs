@@ -13,6 +13,7 @@ struct Host {
 }
 impl Host {
     fn new() -> Self {
+        // SAFETY: the fixture creates and destroys its own window class and HWND on the test thread.
         unsafe {
             let class = wide("PowerDock.Host");
             let title = wide("PowerDock Preview Host");
@@ -70,6 +71,7 @@ impl Host {
     }
     fn apply(&mut self, policy: settings::ProviderPreferences) -> u64 {
         // The fixture changes only in-memory configuration between child runs.
+        // SAFETY: the test runs dispatch on the owning thread and no other reference to this App is live.
         let app = unsafe { &mut *self.context.app.get() };
         app.controls.apply(policy.clone());
         app.config.providers = policy;
@@ -86,6 +88,7 @@ impl Host {
         let began = Instant::now();
         loop {
             // SendMessageTimeout needs the actual host thread to dispatch.
+            // SAFETY: pumps this test thread's message queue for the window created above.
             unsafe {
                 let mut message: MSG = zeroed();
                 while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -108,6 +111,7 @@ impl Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
+        // SAFETY: detaches USERDATA before destroying the window; all handles are owned by the fixture.
         unsafe {
             // Detach before destroy: fixture teardown must not post WM_QUIT.
             SetWindowLongPtrW(self.window, GWLP_USERDATA, 0);
@@ -123,6 +127,7 @@ fn native_device_change_survives_a_full_worker_queue() {
     let host = Host::new();
     let (tx, rx) = mpsc::sync_channel(1);
     tx.send(Command::Configure).unwrap();
+    // SAFETY: the Context and the App inside it belong to this test's host.
     unsafe {
         let app = &mut *host.context.app.get();
         app.demo = false;
@@ -151,6 +156,7 @@ fn native_device_change_survives_a_full_worker_queue() {
 fn native_periodic_timer_drains_topology_without_a_device_timer() {
     let host = Host::new();
     let (tx, rx) = mpsc::sync_channel(1);
+    // SAFETY: the Context and the App inside it belong to this test's host.
     unsafe {
         let app = &mut *host.context.app.get();
         app.demo = false;
@@ -231,6 +237,7 @@ fn native_policy_inventory_roundtrip() {
         let generation = host.apply(policy.clone());
         let output = output_root.join(format!("{name}.json"));
         host.client(&output);
+        // SAFETY: the Context and the App inside it belong to this test's host.
         let app = unsafe { &*host.context.app.get() };
         assert!(app.worker.is_none() && app.tx.is_none());
         assert!(app.ui.is_null() && app.icon.is_null() && app.notification.is_null());

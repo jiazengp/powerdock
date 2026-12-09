@@ -332,11 +332,13 @@ fn winrt_menu_json_roundtrips_to_the_typed_reminder_operation() {
         Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
         core::HSTRING,
     };
+    // SAFETY: initializes this test thread's apartment; the Apartment guard uninitializes once.
     let apartment = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     assert!(apartment.is_ok());
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
+            // SAFETY: paired with the successful CoInitializeEx above on this thread.
             unsafe {
                 CoUninitialize();
             }

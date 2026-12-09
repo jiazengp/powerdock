@@ -51,11 +51,13 @@ pub(super) fn supplement_endpoints(devices: &mut Vec<Peripheral>) {
         Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
         core::HSTRING,
     };
+    // SAFETY: initializes this thread's COM apartment; Apartment records success and uninitializes once.
     let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     struct Apartment(bool);
     impl Drop for Apartment {
         fn drop(&mut self) {
             if self.0 {
+                // SAFETY: runs only when CoInitializeEx succeeded on this thread and the guard drops once.
                 unsafe {
                     CoUninitialize();
                 }

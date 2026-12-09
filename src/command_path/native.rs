@@ -21,6 +21,7 @@ pub(super) struct Text {
 struct Key(HKEY);
 impl Drop for Key {
     fn drop(&mut self) {
+        // SAFETY: Key owns the only copy of this registry handle and closes it exactly once.
         unsafe {
             RegCloseKey(self.0);
         }
@@ -28,6 +29,7 @@ impl Drop for Key {
 }
 fn key(path: &str, write: bool) -> Result<Option<Key>, String> {
     let mut handle = null_mut();
+    // SAFETY: path is a NUL-terminated wide temporary that lives for the call and handle is a local.
     let result = unsafe {
         if write {
             RegCreateKeyExW(
@@ -66,6 +68,7 @@ fn read_value(key: Option<&Key>, name: &str) -> Result<Option<Text>, String> {
         return Ok(None);
     };
     let (mut kind, mut size) = (0, 0);
+    // SAFETY: key is a live registry handle and kind/size are live locals for the probe query.
     let result = unsafe {
         RegQueryValueExW(
             key.0,
@@ -87,6 +90,7 @@ fn read_value(key: Option<&Key>, name: &str) -> Result<Option<Text>, String> {
         return Err("Cannot safely read the current-user PATH/registration value".into());
     }
     let mut buffer = vec![0u16; size as usize / size_of::<u16>()];
+    // SAFETY: key is live and buffer is allocated from the size returned by the probe query.
     let result = unsafe {
         RegQueryValueExW(
             key.0,
@@ -118,6 +122,7 @@ fn read_value(key: Option<&Key>, name: &str) -> Result<Option<Text>, String> {
     }))
 }
 fn write_value(key: &Key, name: &str, value: Option<&Text>) -> Result<(), String> {
+    // SAFETY: key is live and every buffer outlives its synchronous RegSetValueExW or RegDeleteValueW call.
     let result = unsafe {
         if let Some(value) = value {
             let buffer = wide(&value.text);
@@ -204,11 +209,13 @@ impl Store {
 }
 pub(super) fn expand(value: &str) -> String {
     let buffer = wide(value);
+    // SAFETY: buffer is the NUL-terminated wide input and a null output requests only the required length.
     let size = unsafe { ExpandEnvironmentStringsW(buffer.as_ptr(), null_mut(), 0) };
     if size == 0 || size > 32768 {
         return value.into();
     }
     let mut output = vec![0; size as usize];
+    // SAFETY: output was allocated with the exact length the size query returned.
     if unsafe { ExpandEnvironmentStringsW(buffer.as_ptr(), output.as_mut_ptr(), size) } != size {
         return value.into();
     }
@@ -219,7 +226,11 @@ pub(super) fn notify() {
         environment: Vec<u16>,
         deadline: std::time::Instant,
     }
+    /// # Safety
+    /// context must point to an aligned, live Notice whose environment buffer
+    /// remains allocated for this call and the synchronous EnumWindows traversal.
     unsafe extern "system" fn inform(window: HWND, context: LPARAM) -> i32 {
+        // SAFETY: context is the Notice pointer EnumWindows passes back unchanged and Notice outlives enumeration.
         let notice = unsafe { &*(context as *const Notice) };
         let left = notice
             .deadline
@@ -227,6 +238,7 @@ pub(super) fn notify() {
         if left.is_zero() {
             return 0;
         }
+        // SAFETY: notice outlives this synchronous call and environment remains allocated.
         unsafe {
             SendMessageTimeoutW(
                 window,
@@ -246,6 +258,7 @@ pub(super) fn notify() {
     };
     let context = (&mut notice as *mut Notice) as LPARAM;
     // Notify the shell first; slow windows cannot multiply the installer hook's deadline.
+    // SAFETY: notice lives until EnumWindows returns and every HWND comes from the enumerator.
     unsafe {
         let shell = GetShellWindow();
         if !shell.is_null() {
@@ -256,11 +269,13 @@ pub(super) fn notify() {
 }
 fn user_lock_name() -> Result<String, String> {
     let mut token = null_mut();
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that is always valid and token is a live local.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err("Cannot read the current-user identity for command registration".into());
     }
     let result = (|| {
         let mut size = 0;
+        // SAFETY: token is the handle opened above and this size-only query writes no buffer.
         unsafe {
             GetTokenInformation(token, TokenUser, null_mut(), 0, &mut size);
         }
@@ -268,6 +283,7 @@ fn user_lock_name() -> Result<String, String> {
             return Err("Invalid current-user token information".into());
         }
         let mut buffer = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+        // SAFETY: buffer is allocated to at least the size returned by the first query.
         if unsafe {
             GetTokenInformation(
                 token,
@@ -280,10 +296,13 @@ fn user_lock_name() -> Result<String, String> {
         {
             return Err("Cannot read the current-user token information".into());
         }
+        // SAFETY: GetTokenInformation succeeded and wrote a TOKEN_USER into the aligned buffer.
         let info = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+        // SAFETY: info.User.Sid comes from the successful TokenUser query above.
         if unsafe { IsValidSid(info.User.Sid) } == 0 {
             return Err("Invalid current-user SID".into());
         }
+        // SAFETY: GetLengthSid bounds the SID bytes inside the same allocation.
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 info.User.Sid.cast::<u8>(),
@@ -293,6 +312,7 @@ fn user_lock_name() -> Result<String, String> {
         let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         Ok(format!("Global\\PowerDock.CommandPath.{suffix}"))
     })();
+    // SAFETY: token is closed once here on every path after being captured by the closure.
     unsafe {
         CloseHandle(token);
     }
@@ -303,12 +323,15 @@ pub(super) struct Lock(HANDLE);
 impl Lock {
     pub(super) fn acquire() -> Result<Self, String> {
         let name = user_lock_name()?;
+        // SAFETY: the wide mutex name is a temporary that lives for the call.
         let handle = unsafe { CreateMutexW(null(), 0, wide(name).as_ptr()) };
         if handle.is_null() {
             return Err("Cannot lock current-user command registration".into());
         }
+        // SAFETY: handle is the live mutex returned by CreateMutexW.
         let result = unsafe { WaitForSingleObject(handle, 5000) };
         if !matches!(result, WAIT_OBJECT_0 | WAIT_ABANDONED) {
+            // SAFETY: closes the mutex once on the failure path before returning.
             unsafe {
                 CloseHandle(handle);
             }
@@ -319,6 +342,7 @@ impl Lock {
 }
 impl Drop for Lock {
     fn drop(&mut self) {
+        // SAFETY: Lock owns the mutex handle acquired in acquire and releases/closes it once.
         unsafe {
             ReleaseMutex(self.0);
             CloseHandle(self.0);

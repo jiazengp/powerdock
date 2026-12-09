@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) fn startup_enabled() -> bool {
+    // SAFETY: the registry path and value names are temporary wide strings and only sizes are queried.
     unsafe {
         ["PowerDock", "MchoseBattery"].iter().any(|name| {
             let mut size = 0;
@@ -18,6 +19,7 @@ pub(super) fn startup_enabled() -> bool {
     }
 }
 pub(super) fn set_startup(enabled: bool) -> Result<(), String> {
+    // SAFETY: key is a local opened here and closed before returning, and value buffers are locals.
     unsafe {
         let mut key = null_mut();
         let result = RegCreateKeyExW(

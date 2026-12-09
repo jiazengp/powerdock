@@ -11,6 +11,7 @@ const STATE_END: usize = 7;
 
 impl App {
     pub(super) fn valid_ui(&self, window: HWND) -> bool {
+        // SAFETY: window is an HWND provided by the app and the queries do not transfer ownership.
         unsafe {
             if window.is_null() || IsWindow(window) == 0 {
                 return false;
@@ -44,6 +45,7 @@ impl App {
         if self.headless {
             return;
         }
+        // SAFETY: the child process and window handles are owned by App and only existing handles are passed.
         unsafe {
             // Tray activation is a user action. Delegate foreground permission only
             // to our own UI process; never relax the global foreground-lock policy.
@@ -147,6 +149,7 @@ impl App {
         }
     }
     pub(super) fn close_ui(&mut self) {
+        // SAFETY: valid_ui checked that the handle belongs to the current child before posting.
         unsafe {
             if self.valid_ui(self.ui) {
                 PostMessageW(self.ui, WM_CLOSE, 0, 0);
@@ -200,6 +203,7 @@ impl App {
             lpData: bytes.as_ptr().cast_mut().cast(),
         };
         let mut result = 0;
+        // SAFETY: data points to a local COPYDATASTRUCT whose bytes outlive the synchronous send.
         unsafe {
             // A stalled UI must not hold up battery monitoring or tray interaction.
             SendMessageTimeoutW(

@@ -36,6 +36,7 @@ use windows_sys::Win32::{
 pub(super) struct Handle(pub(super) HANDLE);
 impl Handle {
     pub(super) fn open_status(device: &Device, context: &str) -> Result<Self, String> {
+        // SAFETY: device.path is a NUL-terminated wide string owned by the caller's Device; CreateFileW only reads it.
         let raw = unsafe {
             CreateFileW(
                 device.path.as_ptr(),
@@ -54,6 +55,7 @@ impl Handle {
     }
 
     pub(super) fn flush(&self, context: &str) -> Result<(), String> {
+        // SAFETY: self.0 is a HID handle this Handle exclusively owns and closes in Drop.
         if unsafe { HidD_FlushQueue(self.0) } {
             Ok(())
         } else {
@@ -64,6 +66,7 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+            // SAFETY: Drop runs once and closes only the handle owned by this struct.
             unsafe {
                 CloseHandle(self.0);
             }
@@ -73,6 +76,7 @@ impl Drop for Handle {
 struct DeviceSet(HDEVINFO);
 impl Drop for DeviceSet {
     fn drop(&mut self) {
+        // SAFETY: DeviceSet owns the sole device-info set and destroys it exactly once.
         unsafe {
             SetupDiDestroyDeviceInfoList(self.0);
         }
@@ -125,6 +129,7 @@ pub(super) fn common_kind<'a>(devices: impl Iterator<Item = &'a Device>) -> crat
 }
 
 pub fn enumerate() -> Result<Vec<Device>, String> {
+    // SAFETY: every Win32 call below receives buffers whose sizes match their allocation, and all handles are closed by their owning guards.
     unsafe {
         let mut guid = zeroed();
         HidD_GetHidGuid(&mut guid);

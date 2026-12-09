@@ -6,6 +6,7 @@ pub(super) fn property(node: u32, key: &DEVPROPKEY) -> Option<(u32, Vec<u8>)> {
     let mut size = data.len() as u32;
     let mut kind = 0;
     let result =
+// SAFETY: data is a live buffer and size carries its capacity; the API reports the required size.
         unsafe { CM_Get_DevNode_PropertyW(node, key, &mut kind, data.as_mut_ptr(), &mut size, 0) };
     if result != CR_SUCCESS || size as usize > data.len() {
         return None;
@@ -52,6 +53,7 @@ pub(crate) fn peripheral_container(id: &str) -> bool {
 
 pub(super) fn instance(node: u32) -> Option<String> {
     let mut data = [0u16; 512];
+    // SAFETY: data is a live 512-unit buffer whose capacity is passed to the API.
     if unsafe { CM_Get_Device_IDW(node, data.as_mut_ptr(), data.len() as u32, 0) } != CR_SUCCESS {
         return None;
     }

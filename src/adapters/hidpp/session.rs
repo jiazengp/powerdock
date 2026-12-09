@@ -117,7 +117,7 @@ impl SharedReceiver {
             match self.state.try_lock() {
                 Ok(state) => break state,
                 Err(std::sync::TryLockError::WouldBlock) => {
-                    std::thread::sleep(Duration::from_millis(10))
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 Err(_) => return Err("busy: HID++ receiver session".into()),
             }

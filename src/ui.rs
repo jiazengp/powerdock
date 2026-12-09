@@ -102,6 +102,7 @@ struct App {
     controls: monitor::Controls,
 }
 pub fn error_box(error: &str) {
+    // SAFETY: both strings are temporary wide buffers that live until MessageBoxW returns.
     unsafe {
         MessageBoxW(
             null_mut(),
@@ -118,6 +119,7 @@ fn copy_wide<const N: usize>(target: &mut [u16; N], value: &str) {
     }
 }
 fn theme_dark() -> bool {
+    // SAFETY: registry key and value names are temporary wide strings; value and size are live locals.
     unsafe {
         let mut value = 1u32;
         let mut size = 4;
@@ -134,6 +136,7 @@ fn theme_dark() -> bool {
     }
 }
 fn high_contrast() -> bool {
+    // SAFETY: info is a live local whose cbSize is set before the query.
     unsafe {
         let mut info: HIGHCONTRASTW = zeroed();
         info.cbSize = size_of::<HIGHCONTRASTW>() as u32;
@@ -401,6 +404,7 @@ impl App {
     }
     fn command(&mut self, id: u16) {
         crate::diagnostics::record("ui_command", serde_json::json!({"id":id}));
+        // SAFETY: ShellExecuteW receives temporary wide strings and the app-owned host window handle.
         unsafe {
             match id {
                 106 | 107 => {

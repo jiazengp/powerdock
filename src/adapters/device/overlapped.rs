@@ -57,13 +57,14 @@ struct Pending<'a> {
 }
 impl<'a> Pending<'a> {
     fn begin(handle: &'a Handle, buffer: Vec<u8>, write: bool) -> Result<Self, String> {
+        // SAFETY: CreateEventW takes no pointers here and the returned handle is owned by the Handle guard.
         let event = Handle(unsafe { CreateEventW(null(), 1, 0, null()) });
         if event.0.is_null() {
             return Err(error("创建 I/O 事件失败"));
         }
         let mut value = Self {
             handle,
-            overlap: Box::new(unsafe { zeroed() }),
+            overlap: Box::default(),
             event,
             buffer,
             active: false,
@@ -74,9 +75,12 @@ impl<'a> Pending<'a> {
 
     fn submit(&mut self, write: bool) -> Result<(), String> {
         debug_assert!(!self.active);
+        *self.overlap = OVERLAPPED {
+            hEvent: self.event.0,
+            ..Default::default()
+        };
+        // SAFETY: the OVERLAPPED and Vec storage live in self until the I/O completes or Drop drains it; hEvent is the owned event handle.
         unsafe {
-            *self.overlap = zeroed();
-            self.overlap.hEvent = self.event.0;
             let success = if write {
                 WriteFile(
                     self.handle.0,
@@ -111,6 +115,7 @@ impl<'a> Pending<'a> {
         deadline: Instant,
         check: &impl Fn() -> Result<(), String>,
     ) -> Result<usize, String> {
+        // SAFETY: the I/O was submitted with this exact OVERLAPPED and buffer, and Drop keeps both alive until completion.
         unsafe {
             loop {
                 check()?;
@@ -140,6 +145,7 @@ impl<'a> Pending<'a> {
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
         if self.active {
+            // SAFETY: the request is cancelled and then drained with GetOverlappedResult so the kernel no longer owns the buffer on return.
             unsafe {
                 CancelIoEx(self.handle.0, &*self.overlap);
                 // CancelIoEx is only a request; kernel-owned buffers must live until completion.

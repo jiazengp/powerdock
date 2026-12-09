@@ -7,6 +7,7 @@ struct Apartment(bool);
 impl Drop for Apartment {
     fn drop(&mut self) {
         if self.0 {
+            // SAFETY: Apartment only uninitializes when its CoInitializeEx succeeded on this thread.
             unsafe {
                 CoUninitialize();
             }
@@ -31,6 +32,7 @@ pub(super) struct Reader {
 }
 impl Reader {
     pub(super) fn new() -> Self {
+        // SAFETY: initializes the reader thread's apartment; Apartment uninitializes once on drop.
         let apartment = Apartment(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
         Self {
             session: None,

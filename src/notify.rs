@@ -24,6 +24,7 @@ pub const TEST_ICON: icon::DeviceIcon = icon::DeviceIcon {
 pub struct Com;
 impl Com {
     pub fn initialize() -> Result<Self, String> {
+        // SAFETY: initializes the host thread's COM apartment; Com uninitializes once on drop.
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED)
                 .ok()
@@ -34,6 +35,7 @@ impl Com {
 }
 impl Drop for Com {
     fn drop(&mut self) {
+        // SAFETY: paired with the successful CoInitializeEx in Com::initialize.
         unsafe {
             CoUninitialize();
         }
@@ -41,6 +43,7 @@ impl Drop for Com {
 }
 
 fn register() -> Result<(), String> {
+    // SAFETY: Com initialized the apartment and every COM object created here is released before the block ends.
     unsafe {
         let exe = crate::updates::launcher_path();
         let folder = std::env::var_os("APPDATA")
@@ -379,6 +382,7 @@ pub fn session_idle() -> bool {
         System::SystemInformation::GetTickCount,
         UI::{Input::KeyboardAndMouse::*, Shell::*},
     };
+    // SAFETY: all pointers are locals; SHQueryUserNotificationState and GetLastInputInfo write into them.
     unsafe {
         let mut state = QUNS_ACCEPTS_NOTIFICATIONS;
         if SHQueryUserNotificationState(&mut state) >= 0 && state == QUNS_NOT_PRESENT {
@@ -393,6 +397,7 @@ pub fn session_idle() -> bool {
 }
 pub fn fullscreen_application() -> bool {
     use windows_sys::Win32::UI::{Shell::*, WindowsAndMessaging::*};
+    // SAFETY: windows and buffers are locals and window handles remain owned by their owners.
     unsafe {
         let mut state = QUNS_ACCEPTS_NOTIFICATIONS;
         if SHQueryUserNotificationState(&mut state) >= 0
@@ -424,6 +429,7 @@ pub fn fullscreen_application() -> bool {
 }
 fn accepts_notifications() -> bool {
     use windows_sys::Win32::UI::Shell::*;
+    // SAFETY: state is a writable local queried synchronously.
     unsafe {
         let mut state = QUNS_ACCEPTS_NOTIFICATIONS;
         SHQueryUserNotificationState(&mut state) >= 0

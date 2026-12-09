@@ -49,6 +49,7 @@ fn windows_build() -> Value {
     for name in ["CurrentBuildNumber", "DisplayVersion"] {
         let mut buffer = [0u16; 128];
         let mut size = std::mem::size_of_val(&buffer) as u32;
+        // SAFETY: buffer is a live 128-unit array whose byte capacity is passed to the API.
         if unsafe {
             RegGetValueW(
                 HKEY_LOCAL_MACHINE,

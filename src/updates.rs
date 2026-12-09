@@ -137,6 +137,7 @@ fn shorten_info(info: &mut UpdateInfo) {
 struct Job(HANDLE);
 impl Drop for Job {
     fn drop(&mut self) {
+        // SAFETY: Job owns the job handle created in attach and closes it exactly once.
         unsafe {
             CloseHandle(self.0);
         }
@@ -144,6 +145,7 @@ impl Drop for Job {
 }
 impl Job {
     fn attach(child: &std::process::Child) -> Result<Self, String> {
+        // SAFETY: child.as_raw_handle stays valid while Child is alive and a failed setup closes the job through Job's Drop.
         unsafe {
             let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if raw.is_null() {

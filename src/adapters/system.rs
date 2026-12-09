@@ -127,6 +127,7 @@ fn merge_device(devices: &mut Vec<Peripheral>, discovered: Peripheral) {
 struct Set(HDEVINFO);
 impl Drop for Set {
     fn drop(&mut self) {
+        // SAFETY: Set owns the only copy of this device-info set and destroys it exactly once.
         unsafe {
             SetupDiDestroyDeviceInfoList(self.0);
         }
@@ -153,6 +154,7 @@ pub fn enumerate() -> Result<Vec<Peripheral>, String> {
 pub fn enumerate_with(
     watcher: Option<&crate::discovery::Watchers>,
 ) -> Result<Vec<Peripheral>, String> {
+    // SAFETY: the enumeration writes only into local buffers sized for it and every returned handle is closed by its guard.
     unsafe {
         let mut devices: Vec<Peripheral> = Vec::new();
         for enumerator in [

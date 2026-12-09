@@ -46,6 +46,7 @@ pub struct Device {
 }
 
 /// No duplicate-prone controller fallback enters normal Bluetooth/PnP discovery.
+#[allow(clippy::unnecessary_wraps)] // Same signature as every other adapter entry point.
 pub fn enumerate() -> Result<Vec<Device>, String> {
     Ok(Vec::new())
 }
@@ -170,6 +171,7 @@ impl Device {
 // rumble, mode changes or XInputEnable calls are required.
 fn xinput_report(slot: u32) -> Result<Option<XINPUT_BATTERY_INFORMATION>, String> {
     let mut report = XINPUT_BATTERY_INFORMATION::default();
+    // SAFETY: XInputGetBatteryInformation only reads the gamepad battery report into a stack value; no input state is mutated.
     let status = unsafe { XInputGetBatteryInformation(slot, BATTERY_DEVTYPE_GAMEPAD, &mut report) };
     match status {
         ERROR_SUCCESS => Ok(Some(report)),

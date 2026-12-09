@@ -65,6 +65,7 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
+        // SAFETY: Handle owns the only copy of this WinHTTP handle and closes it exactly once.
         unsafe { WinHttpCloseHandle(self.0) };
     }
 }
@@ -99,6 +100,7 @@ impl Response {
             dwExtraInfoLength: extra.len() as u32,
             ..Default::default()
         };
+        // SAFETY: every URL buffer and part pointer is a local that lives through the synchronous call.
         unsafe {
             check(WinHttpCrackUrl(
                 url.as_ptr(),
@@ -167,6 +169,7 @@ impl Response {
 
     fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
         let mut count = 0u32;
+        // SAFETY: buffer is a live writable slice and count receives the transferred byte count.
         unsafe {
             check(WinHttpReadData(
                 self.request.0,

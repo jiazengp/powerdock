@@ -331,7 +331,7 @@ fn register(
             && let Ok(id) = info.Id()
         {
             changed(&shared, &signal, |state| {
-                state.add(generation, le, id.to_string(), info.clone())
+                state.add(generation, le, id.to_string(), info.clone());
             });
         }
         Ok(())
@@ -348,7 +348,7 @@ fn register(
                 state.update(generation, le, id.to_string(), |info| {
                     info.Update(update)
                         .map_err(|error| format!("设备发现属性更新失败: {error}"))
-                })
+                });
             });
         }
         Ok(())
@@ -362,7 +362,7 @@ fn register(
             && let Ok(id) = update.Id()
         {
             changed(&shared, &signal, |state| {
-                state.remove(generation, le, id.to_string())
+                state.remove(generation, le, id.to_string());
             });
         }
         Ok(())

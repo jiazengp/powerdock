@@ -9,6 +9,7 @@ pub(super) struct Metadata {
 }
 impl Drop for Metadata {
     fn drop(&mut self) {
+        // SAFETY: Metadata owns both the preparsed data and the HID handle and releases each exactly once.
         unsafe {
             HidD_FreePreparsedData(self.preparsed);
             CloseHandle(self.handle);
@@ -17,6 +18,7 @@ impl Drop for Metadata {
 }
 impl Metadata {
     pub(super) fn open(path: &[u16]) -> Result<Self, String> {
+        // SAFETY: path is NUL-terminated, every buffer is a local, and failures close the raw handle before returning.
         unsafe {
             let handle = CreateFileW(
                 path.as_ptr(),
@@ -76,6 +78,7 @@ impl Metadata {
                 return Err("unsupported: HID 描述符字段数量超过限制".into());
             }
             let mut caps = vec![HIDP_VALUE_CAPS::default(); usize::from(count)];
+            // SAFETY: caps is allocated for Number*ValueCaps entries and count was clamped to MAX_CAPS.
             let status = unsafe {
                 HidP_GetValueCaps(
                     report_type.native(),
@@ -125,6 +128,7 @@ pub(crate) fn inspect(native: &device::Device) -> Result<Option<Device>, String>
     }))
 }
 
+#[allow(clippy::unnecessary_wraps)] // Adapter entry points share one fallible signature.
 pub fn enumerate_from(interfaces: &[device::Device]) -> Result<Vec<Device>, String> {
     Ok(interfaces
         .iter()

@@ -22,6 +22,7 @@ impl App {
     }
 
     pub(super) fn tray_data(&self) -> NOTIFYICONDATAW {
+        // SAFETY: NOTIFYICONDATAW is plain data; zero is a valid pre-fill before the fields are set.
         unsafe {
             let mut data: NOTIFYICONDATAW = zeroed();
             data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
@@ -35,6 +36,7 @@ impl App {
         if self.headless {
             return Ok(());
         }
+        // SAFETY: data and the copied strings are owned local buffers valid for each synchronous shell call.
         unsafe {
             let taskbar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
             if !taskbar.is_null() {

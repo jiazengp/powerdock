@@ -13,7 +13,7 @@ use sennheiser_protocol::{
 };
 use socket::{Socket, Winsock, active, net_error};
 use std::{
-    mem::{size_of, zeroed},
+    mem::size_of,
     ptr::null_mut,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -275,17 +275,20 @@ pub fn read(
     }
     let deadline = Instant::now() + Duration::from_millis(3000);
     active(deadline, generation, expected)?;
-    let mut data: WSADATA = unsafe { zeroed() };
+    let mut data = WSADATA::default();
+    // SAFETY: data is a writable local and the Winsock guard calls WSACleanup exactly once after a successful startup.
     if unsafe { WSAStartup(0x0202, &mut data) } != 0 {
         return Err(net_error("无法初始化蓝牙控制通道"));
     }
     let _winsock = Winsock;
+    // SAFETY: Winsock is initialized above and the returned descriptor is owned by Socket.
     let raw = unsafe { socket(AF_BTH as i32, SOCK_STREAM, BTHPROTO_RFCOMM as i32) };
     if raw == INVALID_SOCKET {
         return Err(net_error("无法创建耳机控制通道"));
     }
     let socket = Socket(raw);
     let mut nonblocking = 1;
+    // SAFETY: raw is a live socket owned by the Socket guard and nonblocking is a live i32.
     if unsafe { ioctlsocket(raw, FIONBIO, &mut nonblocking) } == SOCKET_ERROR {
         return Err(net_error("设置耳机非阻塞模式失败"));
     }
@@ -295,6 +298,7 @@ pub fn read(
         serviceClassId: SERVICE,
         port: 0,
     };
+    // SAFETY: target is a fully initialized SOCKADDR_BTH and its exact size is passed to the API.
     let connected = unsafe {
         connect(
             raw,
@@ -303,12 +307,14 @@ pub fn read(
         )
     };
     if connected == SOCKET_ERROR {
+        // SAFETY: reads the calling thread's last Winsock error; no pointers are involved.
         if ![WSAEWOULDBLOCK, WSAEINPROGRESS, WSAEALREADY].contains(&unsafe { WSAGetLastError() }) {
             return Err(net_error("耳机 GAIA 服务暂不可用"));
         }
         socket.wait(true, deadline, generation, expected)?;
         let mut error = 0i32;
         let mut size = size_of::<i32>() as i32;
+        // SAFETY: error and size are live locals matching the SO_ERROR integer payload and its size.
         if unsafe {
             getsockopt(
                 raw,

@@ -41,6 +41,7 @@ impl Drop for Fixture {
             self.root
                 .starts_with("Software\\PowerDock\\Tests\\CommandPath-")
         );
+        // SAFETY: the fixture root is a NUL-terminated wide string scoped to the test key in HKCU.
         unsafe {
             assert_eq!(
                 RegDeleteTreeW(HKEY_CURRENT_USER, wide(&self.root).as_ptr()),
@@ -106,6 +107,7 @@ fn native_unsupported_path_value_type_is_rejected_without_replacement() {
     let environment = key(&fixture.store.environment, false).unwrap().unwrap();
     let mut kind = 0;
     let mut size = 0;
+    // SAFETY: the fixture key is live and this probe only requests the value kind and size.
     unsafe {
         assert_eq!(
             RegQueryValueExW(

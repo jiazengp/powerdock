@@ -1,0 +1,7 @@
+# Shared clippy configuration for the Rust backend. Enforced by scripts/check.ps1
+# and the [lints] table in Cargo.toml.
+
+# The Win32 message loop, tray callbacks and COM apartment probes pass these
+# small Newtype handles by reference to match the windows-sys signatures.
+trivial-copy-size-limit = 16
+check-private-items = true

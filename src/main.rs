@@ -18,6 +18,7 @@ use adapters::{device, mchose};
 rust_i18n::i18n!("locales", fallback = "en-US");
 
 fn main() {
+    // SAFETY: process-wide error-mode change, executed once from main before worker threads rely on default handlers.
     unsafe {
         use windows_sys::Win32::System::Diagnostics::Debug::*;
         SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -34,11 +35,11 @@ fn main_code(args: &[String]) -> i32 {
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(false)
         .on_after_install_fast_callback(|_| {
-            command_path::lifecycle(command_path::Action::Automatic)
+            command_path::lifecycle(command_path::Action::Automatic);
         })
         .on_after_update_fast_callback(|_| command_path::lifecycle(command_path::Action::Automatic))
         .on_before_uninstall_fast_callback(|_| {
-            command_path::lifecycle(command_path::Action::Uninstall)
+            command_path::lifecycle(command_path::Action::Uninstall);
         })
         .run();
     if args.iter().any(|arg| arg == "--diagnostics-smoke") {

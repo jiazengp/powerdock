@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct Winsock;
 impl Drop for Winsock {
     fn drop(&mut self) {
+        // SAFETY: Winsock is a zero-sized guard created only after a successful WSAStartup.
         unsafe {
             WSACleanup();
         }
@@ -12,12 +13,14 @@ impl Drop for Winsock {
 pub(super) struct Socket(pub(super) SOCKET);
 impl Drop for Socket {
     fn drop(&mut self) {
+        // SAFETY: Socket owns the only copy of this socket descriptor and closes it exactly once.
         unsafe {
             closesocket(self.0);
         }
     }
 }
 pub(super) fn net_error(context: &str) -> String {
+    // SAFETY: reads the calling thread's last Winsock error; no pointers are involved.
     format!("{context}：WinSock {}", unsafe { WSAGetLastError() })
 }
 pub(super) fn active(
@@ -43,8 +46,10 @@ impl Socket {
     ) -> Result<(), String> {
         loop {
             active(deadline, generation, expected)?;
-            let mut ready: FD_SET = unsafe { zeroed() };
-            ready.fd_count = 1;
+            let mut ready = FD_SET {
+                fd_count: 1,
+                ..Default::default()
+            };
             ready.fd_array[0] = self.0;
             let mut failed = ready;
             let remaining = deadline
@@ -54,6 +59,7 @@ impl Socket {
                 tv_sec: 0,
                 tv_usec: remaining.as_micros().max(1) as i32,
             };
+            // SAFETY: ready/failed describe one live socket and timeout is a live TIMEVAL for the duration of the call.
             let rc = unsafe {
                 select(
                     0,
@@ -84,6 +90,7 @@ impl Socket {
         let mut offset = 0;
         while offset < bytes.len() {
             active(deadline, generation, expected)?;
+            // SAFETY: bytes[offset..] is a live slice and its length is passed exactly to send.
             let n = unsafe {
                 send(
                     self.0,
@@ -94,6 +101,7 @@ impl Socket {
             };
             if n > 0 {
                 offset += n as usize;
+            // SAFETY: reads the calling thread's last Winsock error; no pointers are involved.
             } else if n == SOCKET_ERROR && unsafe { WSAGetLastError() } == WSAEWOULDBLOCK {
                 self.wait(true, deadline, generation, expected)?;
             } else {
@@ -111,6 +119,7 @@ impl Socket {
     ) -> Result<usize, String> {
         loop {
             active(deadline, generation, expected)?;
+            // SAFETY: buffer is a live writable slice and its length is passed exactly to recv.
             let n = unsafe { recv(self.0, buffer.as_mut_ptr(), buffer.len() as i32, 0) };
             if n > 0 {
                 return Ok(n as usize);
@@ -118,6 +127,7 @@ impl Socket {
             if n == 0 {
                 return Err("耳机已关闭控制通道".into());
             }
+            // SAFETY: reads the calling thread's last Winsock error; no pointers are involved.
             if unsafe { WSAGetLastError() } != WSAEWOULDBLOCK {
                 return Err(net_error("读取耳机状态失败"));
             }

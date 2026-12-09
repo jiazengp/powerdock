@@ -52,6 +52,7 @@ fn rapoo_status(bytes: &[u8]) -> Option<RapooStatus> {
 fn read_rapoo_status(handle: &device::Handle, bytes: usize) -> Result<Option<RapooStatus>, String> {
     let mut response = [0; 33];
     response[0] = RAPOO_ID;
+    // SAFETY: handle is a live test HID handle and response is a 33-byte writable buffer.
     if !unsafe { HidD_GetInputReport(handle.0, response.as_mut_ptr().cast(), bytes as u32) } {
         return Err(format!(
             "VT9 Air GetInputReport failed: {}",
@@ -173,8 +174,10 @@ fn wired_rapoo_child() -> Result<(), String> {
     let mut written = 0;
     let mut command = rapoo_request();
     let sent = if set_output_report {
+        // SAFETY: handle is live and command holds at least output_bytes initialized octets.
         unsafe { HidD_SetOutputReport(handle.0, command.as_mut_ptr().cast(), output_bytes as u32) }
     } else {
+        // SAFETY: handle is live and command/written are live locals for the synchronous call.
         (unsafe {
             WriteFile(
                 handle.0,

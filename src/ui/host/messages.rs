@@ -14,11 +14,13 @@ fn queue_topology(context: &Context, hwnd: HWND, path: Option<String>) {
     drop(pending);
     if !context.topology_timer_armed.get() && !arm_topology_timer(context, hwnd) {
         // Deliver once through the message queue if Windows could not arm the timer.
+        // SAFETY: hwnd is the live host window and only a message is queued.
         unsafe { PostMessageW(hwnd, WM_TIMER, TIMER_TOPOLOGY, 0) };
     }
 }
 
 fn arm_topology_timer(context: &Context, hwnd: HWND) -> bool {
+    // SAFETY: hwnd is the live host window and the timer id is a repository constant.
     let armed = unsafe { SetTimer(hwnd, TIMER_TOPOLOGY, TOPOLOGY_DELAY_MS, None) } != 0;
     context.topology_timer_armed.set(armed);
     armed
@@ -37,12 +39,18 @@ fn deliver_topology(context: &Context, hwnd: HWND, app: &App) {
     }
 }
 
+/// # Safety
+/// Call only as the registered host window procedure on its owning thread.
+/// Message pointers must satisfy Win32's contracts. WM_NCCREATE must supply a
+/// live Context that stays at the same address through destruction and any
+/// reentrant dispatch; its App must only be borrowed while active is set.
 pub(super) unsafe extern "system" fn wndproc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // SAFETY: parameters are supplied by Windows for this window and USERDATA is written by WM_NCCREATE before any read.
     unsafe {
         if message == WM_NCCREATE {
             let create = &*(lparam as *const CREATESTRUCTW);

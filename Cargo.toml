@@ -8,6 +8,27 @@ description = "Native high-performance, low-footprint Windows battery monitoring
 repository = "https://github.com/jiazengp/powerdock"
 build = "build.rs"
 
+[lints.rust]
+# Unsafe functions must keep each unsafe operation inside an explicit block.
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+# `pedantic` is not enabled as a group: it mixes API clarity with stylistic
+# rules that conflict with this codebase's Windows/FFI naming. Enabling the
+# group would also churn thousands of lines without a demonstrated defect.
+# Curated clarity rules live below; add one only with a real defect or API
+# benefit and no conflict with Win32/WinRT terminology.
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+perf = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+manual_let_else = "deny"
+large_enum_variant = "deny"
+# These read better as `is_some_and(..).map(..)`: both arms already have a value,
+# so `map_or` only adds an unused default expression.
+map_unwrap_or = "allow"
+
 [dependencies]
 base64 = "0.23.1"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -39,7 +60,8 @@ regex = "1"
 zip = { version = "=9.8.2", default-features = false, features = ["deflate"] }
 
 # Protocol-only reuse; Windows transport and battery policy remain local.
-sennheiser-protocol = { package = "protocol", path = "vendor/sennheiser-protocol" }
+# Pinned explicitly so dependency policy can distinguish path deps from wildcards.
+sennheiser-protocol = { package = "protocol", version = "0.6.0", path = "vendor/sennheiser-protocol" }
 hidpp = { package = "openlogi-hidpp", version = "=0.9.0", default-features = false }
 openlogi-device-registry = "=0.9.0"
 futures = "=0.3.34"

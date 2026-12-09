@@ -180,7 +180,7 @@ pub(super) fn app() -> App {
         host: null_mut(),
         icon: null_mut(),
         icon_key: String::new(),
-        guid: unsafe { zeroed() },
+        guid: Default::default(),
         taskbar_message: 0,
         notification: null_mut(),
         last: None,

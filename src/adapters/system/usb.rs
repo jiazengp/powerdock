@@ -19,6 +19,7 @@ struct Group<'a> {
 
 fn parent(node: u32) -> Option<u32> {
     let mut parent = 0;
+    // SAFETY: parent is a live local that receives the parent devnode.
     (unsafe { CM_Get_Parent(&mut parent, node, 0) } == CR_SUCCESS && node != parent)
         .then_some(parent)
 }
@@ -154,6 +155,7 @@ impl Peripheral {
     ) -> Result<Reading, ReadError> {
         let mut status = 0;
         let mut problem = 0;
+        // SAFETY: status and problem are live locals written by the API.
         let present = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, usb.root, 0) }
             == CR_SUCCESS
             && status & DN_STARTED != 0;

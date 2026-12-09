@@ -311,6 +311,7 @@ impl App {
                         "An update is already running or ready, or this is a legacy portable build",
                     );
                 }
+                // SAFETY: self.host is the app's live host window and the timer callback is null.
                 unsafe {
                     SetTimer(self.host, TIMER_UPDATE, 1000, None);
                 }
@@ -325,6 +326,7 @@ impl App {
                     self.publish_state();
                     return failure("update_apply_failed", error);
                 }
+                // SAFETY: posts WM_QUIT to the owning UI thread.
                 unsafe {
                     PostQuitMessage(0);
                 }
@@ -470,6 +472,7 @@ impl App {
                 )
             }
             Operation::Quit {} => {
+                // SAFETY: posts WM_QUIT to the owning UI thread.
                 unsafe {
                     PostQuitMessage(0);
                 }

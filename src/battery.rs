@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod read_error;
 mod tracking;
 pub use read_error::{Failure, ReadError};
