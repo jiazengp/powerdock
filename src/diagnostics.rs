@@ -239,13 +239,11 @@ fn recent_at(directory: &Path, preview: bool) -> Value {
             .unwrap_or_default()
             .to_vec();
     }
-    let mut lines = String::from_utf8_lossy(&bytes)
+    let text = String::from_utf8_lossy(&bytes);
+    json!(text
         .lines()
+        .rev()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect::<Vec<_>>();
-    lines.reverse();
-    json!(lines
-        .into_iter()
         .take(MAX_RECENT_LOG)
         .map(|line| {
             let fields = line.get("fields").unwrap_or(&Value::Null);

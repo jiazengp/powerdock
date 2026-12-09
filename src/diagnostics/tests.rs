@@ -31,20 +31,28 @@ fn recent_records_are_bounded_redacted_and_newest_first() {
     let scratch = std::env::temp_dir().join(format!("powerdock-recent-{}", std::process::id()));
     fs::create_dir_all(&scratch).unwrap();
     let log = scratch.join("powerdock.2026-11-22.jsonl");
-    let mut lines = String::new();
+    let mut lines = "{}\n".repeat(10_000);
     for index in 0..(MAX_RECENT_LOG + 2) {
         lines.push_str(&format!(
             "{}\n",
             json!({"timestamp":format!("2026-11-22T10:00:{index:02}Z"),"level":"INFO",
                 "fields":{"event":format!("event_{index}"),"details":json!({"request_id":index,"id":"route-1"}).to_string()}})
         ));
+        lines.push_str("invalid log record\n");
     }
+    lines.push_str("{\"incomplete\":");
     fs::write(&log, lines).unwrap();
     let records = recent_at(&scratch, false);
     let records = records.as_array().unwrap();
     assert_eq!(records.len(), MAX_RECENT_LOG);
     assert_eq!(records[0]["event"], format!("event_{}", MAX_RECENT_LOG + 1));
     assert_eq!(records[0]["details"], "request_id=7 · id=route-1");
+    for (offset, record) in records.iter().enumerate() {
+        assert_eq!(
+            record["event"],
+            format!("event_{}", MAX_RECENT_LOG + 1 - offset)
+        );
+    }
     fs::remove_dir_all(&scratch).unwrap();
 }
 #[test]
