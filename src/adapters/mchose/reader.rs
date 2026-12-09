@@ -96,7 +96,7 @@ impl Session {
         diagnostic: bool,
     ) -> Result<a7::Reading, String> {
         if !matches!(self.protocol, profiles::MouseProtocol::A7 { .. }) {
-            return Err("拒绝通过旧探测入口调用实验协议".into());
+            return Err("无法通过旧探测入口使用实验性协议。".into());
         }
         check_epoch(generation, expected)?;
         self.handle.flush("清理过期鼠标状态失败")?;

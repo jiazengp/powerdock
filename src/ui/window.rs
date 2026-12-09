@@ -76,8 +76,7 @@ impl App {
                     .join("ui/PowerDockUI.exe");
                 if !exe.is_file() {
                     return Err(
-                        "未找到 WinUI 界面组件，请使用完整便携包，或先执行 scripts/build/build-ui.ps1。"
-                            .to_owned(),
+                        "缺少必需的组件。请重新安装 PowerDock，或使用完整便携包。".to_owned()
                     );
                 }
                 let mut command = ProcessCommand::new(&exe);

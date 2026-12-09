@@ -89,7 +89,7 @@ pub(super) fn read_connected<T>(
     mut read: impl FnMut(bool) -> Result<T, ReadError>,
 ) -> Result<T, ReadError> {
     let mut error = if connected.contains(&Some(false)) {
-        ReadError::new(Failure::Disconnected, "蓝牙外设未连接 · 系统电量可能是缓存")
+        ReadError::new(Failure::Disconnected, "蓝牙设备未连接 · 系统电量可能是缓存")
     } else {
         ReadError::new(
             Failure::ReadFailed,

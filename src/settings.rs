@@ -258,7 +258,7 @@ impl Settings {
             && !self.device_thresholds.contains_key(id)
             && self.device_thresholds.len() >= 32
         {
-            return Err("单设备提醒设置已达到 32 项上限");
+            return Err("已达到 32 项自定义设备提醒的上限。请先关闭一项，再添加新的提醒。");
         }
         let before = self.threshold_for(id);
         if let Some(value) = threshold {

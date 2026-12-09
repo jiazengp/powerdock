@@ -156,9 +156,9 @@ pub enum Source {
 impl Source {
     pub fn label(self) -> &'static str {
         match self {
-            Self::SteelSeries => "SteelSeries 电量 · 实验",
-            Self::VendorHidStatus => "HID 状态电量（实验）",
-            Self::LocalHid => "本地 HID 电量（实验）",
+            Self::SteelSeries => "SteelSeries 电量 · 实验性",
+            Self::VendorHidStatus => "HID 状态电量（实验性）",
+            Self::LocalHid => "本地 HID 电量（实验性）",
             Self::LogitechHidpp => "Logitech HID++ 电量",
             Self::HidStandard => "标准 HID 电量",
             Self::Wgi => "Windows 控制器电量",
@@ -171,7 +171,7 @@ impl Source {
             Self::BluetoothGatt => "蓝牙标准电量 · 直读",
             Self::Windows => "Windows 系统电量",
             Self::Preview => "模拟数据",
-            Self::Detected => "USB 接收器 · 尚未适配",
+            Self::Detected => "USB 接收器 · 暂不支持",
             Self::Unknown => "等待有效读数",
         }
     }

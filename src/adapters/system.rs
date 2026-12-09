@@ -205,7 +205,7 @@ pub fn enumerate_with(
                 let mut physical = None;
                 let mut name = text(node, &DEVPKEY_Device_FriendlyName)
                     .or_else(|| text(node, &DEVPKEY_Device_BusReportedDeviceDesc))
-                    .unwrap_or_else(|| "蓝牙外设".into());
+                    .unwrap_or_else(|| "蓝牙设备".into());
                 for _ in 0..12 {
                     nodes.push(node);
                     if physical.is_none() {

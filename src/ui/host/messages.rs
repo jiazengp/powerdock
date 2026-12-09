@@ -249,7 +249,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     {
                         let response = app.agent_command(operation);
                         if response["ok"] != true {
-                            app.notice_error = Some("设备提醒设置未保存，请重试".into());
+                            app.notice_error = Some("无法保存设备提醒，请重试。".into());
                             app.publish_state();
                             return 0;
                         }

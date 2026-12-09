@@ -161,7 +161,7 @@ pub(super) fn supplement_info(
                 name: info
                     .Name()
                     .map(|s| s.to_string().chars().take(64).collect())
-                    .unwrap_or_else(|_| "蓝牙外设".into()),
+                    .unwrap_or_else(|_| "蓝牙设备".into()),
                 container,
                 kind,
                 connected_hint: connected,

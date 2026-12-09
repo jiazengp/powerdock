@@ -302,9 +302,9 @@ impl App {
             if self.devices.is_empty() {
                 self.error = Some(snapshot.error.unwrap_or_else(|| {
                     if self.busy {
-                        "正在查询系统外设电量…".into()
+                        "正在查询系统设备电量…".into()
                     } else {
-                        "未找到可读取电量的外设，请检查连接与读取器设置".into()
+                        "未找到支持的设备，请检查连接和读取器设置".into()
                     }
                 }));
             }
@@ -328,7 +328,7 @@ impl App {
         self.last = current.and_then(|d| d.last.clone());
         self.error = current.and_then(|d| d.error.as_ref().map(|error| error.message().to_owned()));
         if current.is_none() {
-            self.error = Some("没有可比较的有效电量：未知、离线和过期读数已排除".into());
+            self.error = Some("没有有效的电量读数：未知、离线和过期数据已排除".into());
         }
     }
     fn kind(&self) -> Kind {
@@ -484,7 +484,7 @@ impl App {
                         sort_order,
                     });
                     if result["ok"] != true {
-                        self.notice_error = Some("排序设置未保存，请重试".into());
+                        self.notice_error = Some("无法保存排序设置，请重试。".into());
                     }
                 }
                 CONFIG_THRESHOLD..CONFIG_INTERVAL => {
