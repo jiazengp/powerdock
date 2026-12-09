@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tests/contract.rs"]
+mod contract;
+
 #[test]
 fn failed_local_profile_persistence_leaves_effective_policy_and_settings_unchanged() {
     use crate::adapters::local_hid::tests::{binding, unknown};

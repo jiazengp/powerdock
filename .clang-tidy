@@ -1,0 +1,41 @@
+# Static analysis for the native WinUI frontend. Enforced by scripts/check-cpp.ps1.
+#
+# C++/WinRT cannot adopt whole check families verbatim. Each exclusion below
+# removes noise from generated WinRT headers or from the mandated Microsoft
+# formatting, not a real defect class:
+#   bugprone-crtp-constructor-accessibility  fires on every WinRT runtime class.
+#   bugprone-reserved-identifier             fires on generated MIDL macros.
+#   modernize-use-trailing-return-type       conflicts with .clang-format.
+#   modernize-use-designated-initializers    fights Win32 struct initialization.
+#   clang-analyzer-core                      reports null paths inside base.h.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-crtp-constructor-accessibility,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape,
+  -bugprone-reserved-identifier,
+  -bugprone-unchecked-optional-access,
+  performance-*,
+  -performance-enum-size,
+  modernize-avoid-c-arrays,
+  modernize-use-default-member-init,
+  modernize-use-emplace,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  -modernize-use-trailing-return-type,
+  readability-avoid-const-params-in-decls,
+  readability-container-size-empty,
+  readability-duplicate-include,
+  readability-misleading-indentation,
+  readability-redundant-smartptr-get,
+  readability-redundant-string-cstr,
+  readability-uniqueptr-delete-release,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-pro-type-static-cast-downcast,
+  cppcoreguidelines-rvalue-reference-param-not-moved
+WarningsAsErrors: '*'
+# Headers outside ui/ (the Windows SDK and NuGet C++/WinRT projection) are
+# third-party code and must not fail the repository gate.
+HeaderFilterRegex: '[\\/][Uu][Ii][\\/][^\\/]+\.([Hh]|[Cc][Pp][Pp])$'

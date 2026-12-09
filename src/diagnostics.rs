@@ -192,6 +192,32 @@ pub fn status() -> Value {
 pub fn recent_for_ui(preview: bool) -> Value {
     recent_at(&root(), preview)
 }
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::recent_at;
+
+    /// Records the UI renders, taken from a synthetic log so the UI contract
+    /// test sees the same shape and value types as `recent_at` produces.
+    pub(crate) fn recent_contract_records() -> serde_json::Value {
+        let directory = std::env::temp_dir().join(format!(
+            "powerdock-contract-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&directory).expect("scratch log directory");
+        let log = directory.join("powerdock.contract.jsonl");
+        std::fs::write(
+            &log,
+            serde_json::json!({"timestamp":"2026-01-01T00:00:00Z","level":"INFO",
+                "fields":{"event":"contract","details":"{}"}})
+            .to_string(),
+        )
+        .expect("scratch log write");
+        let records = recent_at(&directory, false);
+        std::fs::remove_dir_all(&directory).expect("scratch log cleanup");
+        records
+    }
+}
 fn recent_at(directory: &Path, preview: bool) -> Value {
     if preview {
         return json!([]);
