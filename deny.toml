@@ -1,0 +1,59 @@
+# cargo-deny policy for PowerDock. Enforced by scripts/check.ps1 and by CI,
+# which installs this exact version. See STYLE.md for the policy in prose.
+#
+# Run locally with:
+#   cargo install cargo-deny --version 0.22.3 --locked
+#   cargo deny check
+
+[graph]
+# The product is a Windows x64 desktop application; other targets are only
+# reached through transitive wasm/linux fallbacks and need no separate audit.
+targets = [{ triple = "x86_64-pc-windows-msvc" }]
+
+[advisories]
+version = 2
+# Release builds ship this binary; yanked crates must be replaced, not ignored.
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licences already present in the dependency graph. Anything new must
+# be reviewed and added here together with the NOTICE update.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions are denied by default. The entries below are transitive
+# pairs owned by current upstreams; each one is pinned and reviewed here so a
+# new duplicate cannot enter silently.
+multiple-versions = "deny"
+skip = [
+    { crate = "bitflags@1.3.2", reason = "globwalk 0.8 still depends on bitflags 1; remove when rust-i18n upgrades globwalk." },
+    { crate = "getrandom@0.2.17", reason = "ring 0.17 uses getrandom 0.2 while newer dependencies use 0.4." },
+    { crate = "syn@2.0.119", reason = "proc-macro dependencies have not all moved from syn 2 to syn 3." },
+    { crate = "thiserror@1.0.69", reason = "hidreport 0.5 still depends on thiserror 1; newer workspace crates use thiserror 2." },
+    { crate = "thiserror-impl@1.0.69", reason = "implementation crate paired with thiserror 1.0.69." },
+    { crate = "toml_datetime@0.6.11", reason = "toml 0.8 and toml_edit 0.22 use the older datetime crate." },
+    { crate = "toml_edit@0.22.27", reason = "rust-i18n-support 4.2.4 pulls toml 0.8, which pins toml_edit 0.22." },
+    { crate = "winnow@0.7.15", reason = "toml_edit 0.22 still depends on winnow 0.7; newer toml_edit uses 1.x." },
+]
+wildcards = "deny"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
