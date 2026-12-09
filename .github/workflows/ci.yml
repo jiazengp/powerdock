@@ -54,7 +54,7 @@ jobs:
       - name: Select affected checks
         id: paths
         if: inputs.release-tag == '' && github.event_name != 'workflow_dispatch'
-        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
             windows:
@@ -135,7 +135,7 @@ jobs:
           tool: cargo-deny@0.22.3
           fallback: none
       - name: Cache dependencies
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -153,7 +153,7 @@ jobs:
       - name: Restore successful main performance baseline
         id: performance-baseline
         if: env.RELEASE_TAG == '' && (needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/performance-baseline
           key: windows-perf-v1-${{ hashFiles('performance-budgets.json', 'scripts/performance/Performance-Results.ps1', 'scripts/performance/test-performance.ps1', 'scripts/performance/measure-runtime.ps1') }}-${{ github.sha }}
@@ -225,7 +225,7 @@ jobs:
           Copy-Item -LiteralPath target/performance/summary.json -Destination target/performance-baseline/summary.json -Force
       - name: Save successful main performance baseline
         if: success() && github.ref == 'refs/heads/main' && steps.performance.outcome == 'success' && steps.performance-baseline.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/performance-baseline
           key: ${{ steps.performance-baseline.outputs.cache-primary-key }}
