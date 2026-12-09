@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "scenario_version": "preview-idle-cli-v1",
+  "warmup_seconds": 5,
+  "minimum_duration_seconds": 60,
+  "cli_warmup_runs": 3,
+  "cli_runs": 20,
+  "limits": {
+    "idle.cpu_mean_percent_one_core": 0.5,
+    "idle.private_peak_mib": 16,
+    "idle.private_growth_mib": 2,
+    "idle.working_set_peak_mib": 64,
+    "idle.handle_growth": 16,
+    "idle.thread_peak": 16,
+    "cli.version_mean_ms": 500,
+    "cli.capabilities_mean_ms": 500
+  }
+}
