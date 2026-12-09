@@ -29,17 +29,30 @@ struct MainWindow : MainWindowT<MainWindow>
     void NavigatePage(int page);
     void ActivateInitial();
 
-    void SettingsNavigationChanged(Microsoft::UI::Xaml::Controls::NavigationView const &, Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const &);
-    void GeneralChanged(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const &);
-    void OverlayTransparencyChanged(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const &);
-    void OpenLogsClick(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
-    void ExportDiagnosticsClick(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
-    void PreferenceToggled(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
-    void CheckUpdatesClick(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
-    void DownloadUpdatesClick(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
-    void ApplyUpdatesClick(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
-    winrt::fire_and_forget LicensesClick(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
-    void CopyDiagnosticsClick(Windows::Foundation::IInspectable const &, Microsoft::UI::Xaml::RoutedEventArgs const &);
+    void SettingsNavigationChanged(
+        Microsoft::UI::Xaml::Controls::NavigationView const &,
+        Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const &);
+    void GeneralChanged(Windows::Foundation::IInspectable const &,
+                        Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const &);
+    void OverlayTransparencyChanged(
+        Windows::Foundation::IInspectable const &,
+        Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const &);
+    void OpenLogsClick(Windows::Foundation::IInspectable const &,
+                       Microsoft::UI::Xaml::RoutedEventArgs const &);
+    void ExportDiagnosticsClick(Windows::Foundation::IInspectable const &,
+                                Microsoft::UI::Xaml::RoutedEventArgs const &);
+    void PreferenceToggled(Windows::Foundation::IInspectable const &,
+                           Microsoft::UI::Xaml::RoutedEventArgs const &);
+    void CheckUpdatesClick(Windows::Foundation::IInspectable const &,
+                           Microsoft::UI::Xaml::RoutedEventArgs const &);
+    void DownloadUpdatesClick(Windows::Foundation::IInspectable const &,
+                              Microsoft::UI::Xaml::RoutedEventArgs const &);
+    void ApplyUpdatesClick(Windows::Foundation::IInspectable const &,
+                           Microsoft::UI::Xaml::RoutedEventArgs const &);
+    winrt::fire_and_forget LicensesClick(Windows::Foundation::IInspectable const &,
+                                         Microsoft::UI::Xaml::RoutedEventArgs const &);
+    void CopyDiagnosticsClick(Windows::Foundation::IInspectable const &,
+                              Microsoft::UI::Xaml::RoutedEventArgs const &);
 
   private:
     HWND hwnd{nullptr}, host{nullptr};
@@ -71,7 +84,8 @@ struct MainWindow : MainWindowT<MainWindow>
     void RefreshChargingPresentation();
     void AdvanceChargingSmoke();
     void AdvanceNavigationSmoke();
-    struct ChargingState {
+    struct ChargingState
+    {
         bool observed{false}, charging{false};
         std::chrono::steady_clock::time_point hintUntil{};
     };
@@ -98,7 +112,8 @@ struct MainWindow : MainWindowT<MainWindow>
     hstring locale;
     Windows::Data::Json::JsonObject latestState{nullptr};
     hstring Text(hstring const &key) const;
-    hstring Format(hstring const &key, std::initializer_list<std::pair<std::wstring, hstring>> values) const;
+    hstring Format(hstring const &key,
+                   std::initializer_list<std::pair<std::wstring, hstring>> values) const;
     void ApplyLabels();
     void RefreshWindowTitle();
     void AnimatePage(Microsoft::UI::Xaml::FrameworkElement const &, float direction);

@@ -8,10 +8,19 @@
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 
-struct NotificationWindow : std::enable_shared_from_this<NotificationWindow> {
+struct NotificationWindow : std::enable_shared_from_this<NotificationWindow>
+{
     winrt::Microsoft::UI::Xaml::Window Show(std::vector<std::wstring> const &arguments);
-private:
-    enum class Phase { Preparing, Entering, Visible, Exiting, Closed };
+
+  private:
+    enum class Phase
+    {
+        Preparing,
+        Entering,
+        Visible,
+        Exiting,
+        Closed
+    };
     winrt::Microsoft::UI::Xaml::Window window{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Grid viewport{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Border backplate{nullptr}, face{nullptr};
@@ -24,9 +33,11 @@ private:
     winrt::Windows::UI::Composition::CompositionColorBrush transparentBackdrop{nullptr};
     winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering_revoker prepared;
     winrt::Windows::UI::ViewManagement::UISettings effectSettings{nullptr};
-    winrt::Windows::UI::ViewManagement::UISettings::AdvancedEffectsEnabledChanged_revoker effectsChanged;
+    winrt::Windows::UI::ViewManagement::UISettings::AdvancedEffectsEnabledChanged_revoker
+        effectsChanged;
     winrt::Windows::UI::ViewManagement::UISettings::ColorValuesChanged_revoker colorsChanged;
-    winrt::Microsoft::UI::Xaml::Media::SolidColorBrush backgroundBrush{nullptr}, foregroundBrush{nullptr}, accentBrush{nullptr};
+    winrt::Microsoft::UI::Xaml::Media::SolidColorBrush backgroundBrush{nullptr},
+        foregroundBrush{nullptr}, accentBrush{nullptr};
     winrt::Microsoft::UI::Xaml::Media::SolidColorBrush iconBackingBrush{nullptr};
     NotificationIcon deviceIcon;
     HWND hwnd{nullptr}, host{nullptr};

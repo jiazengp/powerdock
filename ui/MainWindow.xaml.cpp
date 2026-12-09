@@ -100,19 +100,21 @@ MainWindow::MainWindow()
     SetWindowSubclass(hwnd, Subclass, 1, reinterpret_cast<DWORD_PTR>(this));
     // Configure the existing presenter before extending XAML into the title bar.
     // Replacing it afterwards can restore non-client frame defaults.
-    auto presenter=AppWindow().Presenter().as<Microsoft::UI::Windowing::OverlappedPresenter>();
+    auto presenter = AppWindow().Presenter().as<Microsoft::UI::Windowing::OverlappedPresenter>();
     presenter.IsResizable(true);
     presenter.IsMinimizable(true);
     presenter.IsMaximizable(true);
     ExtendsContentIntoTitleBar(true);
     SetTitleBar(AppTitleBar());
-    AppWindow().TitleBar().PreferredHeightOption(Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
-    resourceManager=Microsoft::Windows::ApplicationModel::Resources::ResourceManager{
-        Microsoft::Windows::ApplicationModel::Resources::ResourceLoader::GetDefaultResourceFilePath()};
-    resources=resourceManager.MainResourceMap().GetSubtree(L"Resources");
-    resourceContext=resourceManager.CreateResourceContext();
-    locale=(GetUserDefaultUILanguage()&0x3ff)==4?L"zh-CN":L"en-US";
-    resourceContext.QualifierValues().Insert(L"Language",locale);
+    AppWindow().TitleBar().PreferredHeightOption(
+        Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
+    resourceManager = Microsoft::Windows::ApplicationModel::Resources::ResourceManager{
+        Microsoft::Windows::ApplicationModel::Resources::ResourceLoader::
+            GetDefaultResourceFilePath()};
+    resources = resourceManager.MainResourceMap().GetSubtree(L"Resources");
+    resourceContext = resourceManager.CreateResourceContext();
+    locale = (GetUserDefaultUILanguage() & 0x3ff) == 4 ? L"zh-CN" : L"en-US";
+    resourceContext.QualifierValues().Insert(L"Language", locale);
     ApplyLabels();
     SettingsPage().SelectedItem(GeneralNav());
     Root().SizeChanged([weak = get_weak()](auto const &, auto const &) {
@@ -122,17 +124,23 @@ MainWindow::MainWindow()
             self->RefreshTitleBarLayout();
         }
     });
-    Root().Loaded([weak=get_weak()](auto const &,auto const &) {
-        if(auto self=weak.get()) self->DispatcherQueue().TryEnqueue([weak] {
-            if(auto current=weak.get();current && !current->closed)current->ApplyFrameTheme();
-        });
+    Root().Loaded([weak = get_weak()](auto const &, auto const &) {
+        if (auto self = weak.get())
+            self->DispatcherQueue().TryEnqueue([weak] {
+                if (auto current = weak.get(); current && !current->closed)
+                    current->ApplyFrameTheme();
+            });
     });
-    DeviceRows().SizeChanged([weak=get_weak()](auto const &,auto const &){if(auto self=weak.get();self && !self->closed)self->LayoutDevices();});
-    const auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
-    SetWindowLongPtrW(hwnd,GWL_EXSTYLE,(style|WS_EX_APPWINDOW)&~WS_EX_TOOLWINDOW);
+    DeviceRows().SizeChanged([weak = get_weak()](auto const &, auto const &) {
+        if (auto self = weak.get(); self && !self->closed)
+            self->LayoutDevices();
+    });
+    const auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW);
     wchar_t modulePath[32768]{};
-    GetModuleFileNameW(nullptr,modulePath,32768);
-    const auto iconPath=std::filesystem::path{modulePath}.parent_path()/L"Assets"/L"PowerDock.ico";
+    GetModuleFileNameW(nullptr, modulePath, 32768);
+    const auto iconPath =
+        std::filesystem::path{modulePath}.parent_path() / L"Assets" / L"PowerDock.ico";
     AppWindow().SetTitleBarIcon(iconPath.wstring());
     AppWindow().SetTaskbarIcon(iconPath.wstring());
     int corner = DWMWCP_ROUND;
@@ -148,24 +156,52 @@ MainWindow::MainWindow()
     ThresholdChoice().SelectedIndex(2);
     IntervalChoice().SelectedIndex(1);
     updating = false;
-    if(frameProbe && preview) {
-        Button probe;probe.Name(L"FrameProbeToggle");probe.Content(box_value(L"系统描边：品红色"));
-        probe.HorizontalAlignment(HorizontalAlignment::Right);probe.VerticalAlignment(VerticalAlignment::Top);probe.Margin({24,0,24,0});
-        Grid::SetRow(probe,1);
-        probe.Click([weak=get_weak()](Windows::Foundation::IInspectable const &sender,RoutedEventArgs const &) {
-            if(auto self=weak.get()) {self->frameMarker=!self->frameMarker;self->ApplyFrameTheme();
-                sender.as<Button>().Content(box_value(self->frameMarker?L"系统描边：品红色":L"系统描边：隐藏"));}
+    if (frameProbe && preview)
+    {
+        Button probe;
+        probe.Name(L"FrameProbeToggle");
+        probe.Content(box_value(L"系统描边：品红色"));
+        probe.HorizontalAlignment(HorizontalAlignment::Right);
+        probe.VerticalAlignment(VerticalAlignment::Top);
+        probe.Margin({24, 0, 24, 0});
+        Grid::SetRow(probe, 1);
+        probe.Click([weak = get_weak()](Windows::Foundation::IInspectable const &sender,
+                                        RoutedEventArgs const &) {
+            if (auto self = weak.get())
+            {
+                self->frameMarker = !self->frameMarker;
+                self->ApplyFrameTheme();
+                sender.as<Button>().Content(
+                    box_value(self->frameMarker ? L"系统描边：品红色" : L"系统描边：隐藏"));
+            }
         });
-        Root().Children().Append(probe);Title(L"PowerDock — frame diagnostic");
+        Root().Children().Append(probe);
+        Title(L"PowerDock — frame diagnostic");
     }
-    auto accelerator=[this](Windows::System::VirtualKey key,Windows::System::VirtualKeyModifiers modifiers,auto action){
-        Input::KeyboardAccelerator value;value.Key(key);value.Modifiers(modifiers);
-        value.Invoked([weak=get_weak(),action](auto const &,Input::KeyboardAcceleratorInvokedEventArgs const &e){if(auto self=weak.get()){action(*self);e.Handled(true);}});
+    auto accelerator = [this](Windows::System::VirtualKey key,
+                              Windows::System::VirtualKeyModifiers modifiers, auto action) {
+        Input::KeyboardAccelerator value;
+        value.Key(key);
+        value.Modifiers(modifiers);
+        value.Invoked([weak = get_weak(),
+                       action](auto const &, Input::KeyboardAcceleratorInvokedEventArgs const &e) {
+            if (auto self = weak.get())
+            {
+                action(*self);
+                e.Handled(true);
+            }
+        });
         Root().KeyboardAccelerators().Append(value);
     };
-    accelerator(Windows::System::VirtualKey::F5,Windows::System::VirtualKeyModifiers::None,[](auto &self){self.SendCommand(101);});
-    accelerator(Windows::System::VirtualKey::F1,Windows::System::VirtualKeyModifiers::None,[](auto &self){self.NavigatePage(2);});
-    accelerator(static_cast<Windows::System::VirtualKey>(VK_OEM_COMMA),Windows::System::VirtualKeyModifiers::Control,[](auto &self){self.SettingsPage().SelectedItem(self.GeneralNav());self.ShowPage(true);});
+    accelerator(Windows::System::VirtualKey::F5, Windows::System::VirtualKeyModifiers::None,
+                [](auto &self) { self.SendCommand(101); });
+    accelerator(Windows::System::VirtualKey::F1, Windows::System::VirtualKeyModifiers::None,
+                [](auto &self) { self.NavigatePage(2); });
+    accelerator(static_cast<Windows::System::VirtualKey>(VK_OEM_COMMA),
+                Windows::System::VirtualKeyModifiers::Control, [](auto &self) {
+                    self.SettingsPage().SelectedItem(self.GeneralNav());
+                    self.ShowPage(true);
+                });
     Root().KeyDown([weak = get_weak()](auto const &, Input::KeyRoutedEventArgs const &e) {
         if (auto self = weak.get(); self && e.Key() == Windows::System::VirtualKey::Escape)
         {
@@ -176,11 +212,15 @@ MainWindow::MainWindow()
     Closed([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get())
         {
-            if(self->overlayTransparencyTimer)self->overlayTransparencyTimer.Stop();
-            if(self->diagnosticsFeedbackTimer)self->diagnosticsFeedbackTimer.Stop();
-            if(self->overlayTransparencyPending) {
-                self->overlayTransparencyPending=false;
-                self->PatchPreference(L"overlay_transparency",JsonValue::CreateNumberValue(self->overlayTransparencyValue));
+            if (self->overlayTransparencyTimer)
+                self->overlayTransparencyTimer.Stop();
+            if (self->diagnosticsFeedbackTimer)
+                self->diagnosticsFeedbackTimer.Stop();
+            if (self->overlayTransparencyPending)
+            {
+                self->overlayTransparencyPending = false;
+                self->PatchPreference(L"overlay_transparency",
+                                      JsonValue::CreateNumberValue(self->overlayTransparencyValue));
             }
             self->closed = true;
             if (self->timer)
@@ -195,16 +235,30 @@ MainWindow::MainWindow()
     timer.Tick([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get(); self && !self->closed)
         {
-            if(self->smokeCharging) {self->AdvanceChargingSmoke();return;}
-            if(self->smokeNavigation) {self->AdvanceNavigationSmoke();return;}
-            if(self->smokeTest && ++self->smokeTicks>=4){std::fputs("WinUI startup passed\n",stdout);std::fflush(stdout);self->Close();return;}
-            if(self->chargingFeedbackActive)self->RefreshChargingPresentation();
+            if (self->smokeCharging)
+            {
+                self->AdvanceChargingSmoke();
+                return;
+            }
+            if (self->smokeNavigation)
+            {
+                self->AdvanceNavigationSmoke();
+                return;
+            }
+            if (self->smokeTest && ++self->smokeTicks >= 4)
+            {
+                std::fputs("WinUI startup passed\n", stdout);
+                std::fflush(stdout);
+                self->Close();
+                return;
+            }
+            if (self->chargingFeedbackActive)
+                self->RefreshChargingPresentation();
             if (self->host && !self->ParentAlive())
             {
                 self->Close();
                 return;
             }
-
         }
     });
     timer.Start();
@@ -278,13 +332,15 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
     }
     if (message == OpenPage)
     {
-        if(wp == 2) self->ShowTrayMenu();
-        else self->OpenFromTray(wp == 0 ? 0 : 1);
+        if (wp == 2)
+            self->ShowTrayMenu();
+        else
+            self->OpenFromTray(wp == 0 ? 0 : 1);
         return 0;
     }
     if (message == WM_GETMINMAXINFO && lp)
     {
-        const auto result=DefSubclassProc(window,message,wp,lp);
+        const auto result = DefSubclassProc(window, message, wp, lp);
         auto info = reinterpret_cast<MINMAXINFO *>(lp);
         const double scale = GetDpiForWindow(window) / 96.0;
         info->ptMinTrackSize =
@@ -307,8 +363,6 @@ void MainWindow::BackClick(IInspectable const &, RoutedEventArgs const &)
 {
     NavigatePage(0);
 }
-
-
 
 void MainWindow::TestNotificationClick(IInspectable const &, RoutedEventArgs const &)
 {

@@ -35,13 +35,16 @@ void MainWindow::ApplyFrameTheme() noexcept
         const bool highContrast =
             !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
             (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-        const auto corner=highContrast?DWMWCP_DEFAULT:DWMWCP_ROUND;
+        const auto corner = highContrast ? DWMWCP_DEFAULT : DWMWCP_ROUND;
         DWM_WINDOW_CORNER_PREFERENCE currentCorner{};
-        if(FAILED(DwmGetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&currentCorner,sizeof(currentCorner))) || currentCorner!=corner)
-            DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
+        if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &currentCorner,
+                                         sizeof(currentCorner))) ||
+            currentCorner != corner)
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
         const BOOL dark = !highContrast && Root().ActualTheme() == ElementTheme::Dark;
-        const COLORREF requestedBorder = frameProbe && preview && frameMarker
-            ? RGB(255,0,255) : highContrast ? DWMWA_COLOR_DEFAULT : DWMWA_COLOR_NONE;
+        const COLORREF requestedBorder = frameProbe && preview && frameMarker ? RGB(255, 0, 255)
+                                         : highContrast                       ? DWMWA_COLOR_DEFAULT
+                                                                              : DWMWA_COLOR_NONE;
         BOOL actualDark = FALSE;
         auto getDark = DwmGetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &actualDark,
                                              sizeof(actualDark));
@@ -75,16 +78,27 @@ void MainWindow::ApplyFrameTheme() noexcept
         }
         if (preview)
         {
-            BOOL ncRendering=FALSE;
-            UINT borderPixels=0, cloaked=0;
+            BOOL ncRendering = FALSE;
+            UINT borderPixels = 0, cloaked = 0;
             RECT visibleFrame{};
-            const auto ncStatus=DwmGetWindowAttribute(hwnd,DWMWA_NCRENDERING_ENABLED,&ncRendering,sizeof(ncRendering));
-            const auto visibleStatus=DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS,&visibleFrame,sizeof(visibleFrame));
-            const auto borderStatus=DwmGetWindowAttribute(hwnd,DWMWA_VISIBLE_FRAME_BORDER_THICKNESS,&borderPixels,sizeof(borderPixels));
-            DwmGetWindowAttribute(hwnd,DWMWA_CLOAKED,&cloaked,sizeof(cloaked));
+            const auto ncStatus = DwmGetWindowAttribute(hwnd, DWMWA_NCRENDERING_ENABLED,
+                                                        &ncRendering, sizeof(ncRendering));
+            const auto visibleStatus = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS,
+                                                             &visibleFrame, sizeof(visibleFrame));
+            const auto borderStatus = DwmGetWindowAttribute(
+                hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &borderPixels, sizeof(borderPixels));
+            DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
             char probe[320]{};
-            std::snprintf(probe,sizeof(probe),"frame_dwm nc=%d nc_hr=0x%08lX visible_hr=0x%08lX border_px=%u border_hr=0x%08lX corner=%d cloaked=%u visible=[%ld,%ld,%ld,%ld] dpi=%u\n",ncRendering,static_cast<unsigned long>(ncStatus),static_cast<unsigned long>(visibleStatus),borderPixels,static_cast<unsigned long>(borderStatus),static_cast<int>(currentCorner),cloaked,visibleFrame.left,visibleFrame.top,visibleFrame.right,visibleFrame.bottom,GetDpiForWindow(hwnd));
-            std::fputs(probe,stdout);
+            std::snprintf(
+                probe, sizeof(probe),
+                "frame_dwm nc=%d nc_hr=0x%08lX visible_hr=0x%08lX border_px=%u border_hr=0x%08lX "
+                "corner=%d cloaked=%u visible=[%ld,%ld,%ld,%ld] dpi=%u\n",
+                ncRendering, static_cast<unsigned long>(ncStatus),
+                static_cast<unsigned long>(visibleStatus), borderPixels,
+                static_cast<unsigned long>(borderStatus), static_cast<int>(currentCorner), cloaked,
+                visibleFrame.left, visibleFrame.top, visibleFrame.right, visibleFrame.bottom,
+                GetDpiForWindow(hwnd));
+            std::fputs(probe, stdout);
             RECT window{}, client{};
             const BOOL rectangles = GetWindowRect(hwnd, &window) && GetClientRect(hwnd, &client);
             POINT origin{client.left, client.top}, end{client.right, client.bottom};
@@ -151,7 +165,8 @@ void MainWindow::LayoutDevices()
     const uint32_t columns =
         std::max(1u, std::min(count, static_cast<uint32_t>(std::max(1.0, (available + 12) / 272))));
     if (DeviceRows().ColumnDefinitions().Size() != columns ||
-        DeviceRows().RowDefinitions().Size() != (count + columns - 1) / columns) {
+        DeviceRows().RowDefinitions().Size() != (count + columns - 1) / columns)
+    {
         DeviceRows().ColumnDefinitions().Clear();
         for (uint32_t column = 0; column < columns; ++column)
             DeviceRows().ColumnDefinitions().Append(ColumnDefinition{});
@@ -173,6 +188,7 @@ void MainWindow::LayoutDevices()
 }
 void MainWindow::RefreshTitleBarLayout()
 {
-    if (!closed && AppTitleBar().XamlRoot()) AppTitleBar().RecomputeDragRegions();
+    if (!closed && AppTitleBar().XamlRoot())
+        AppTitleBar().RecomputeDragRegions();
 }
-}
+} // namespace winrt::PowerDockUI::implementation
