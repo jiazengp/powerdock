@@ -283,7 +283,7 @@ impl App {
             Operation::NotificationTest {} => {
                 let accepted = self.send_notice(
                     "test",
-                    &i18n::text("TestNotification"),
+                    &i18n::text("TestNotificationTitle"),
                     &i18n::text("TestNotificationBody"),
                     notify::TEST_ICON,
                     true,

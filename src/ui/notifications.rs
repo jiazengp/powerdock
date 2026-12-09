@@ -116,7 +116,7 @@ impl App {
             return accepted;
         }
         let tag = key.rsplit('-').next().unwrap_or(key);
-        match notify::show(title, body, tag, !prefs.sound) {
+        match notify::show(title, body, icon, tag, !prefs.sound) {
             Ok(()) => {
                 crate::diagnostics::record(
                     "windows_notification_accepted",
@@ -137,7 +137,10 @@ impl App {
                     | if !prefs.sound { NIIF_NOSOUND } else { 0 };
                 let success = Shell_NotifyIconW(NIM_MODIFY, &data) != 0;
                 if !success {
-                    self.notice_error = Some("系统通知发送失败，可在面板查看电量".into());
+                    self.notice_error = Some(
+                        "Windows 通知发送失败。请检查 Windows 中 PowerDock 的通知设置，然后重试。"
+                            .into(),
+                    );
                 }
                 success || accepted
             },

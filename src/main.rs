@@ -123,6 +123,7 @@ fn run() -> Result<(), String> {
         notify::show(
             "PowerDock 电量提醒测试",
             "这是一条测试通知，验证系统原生电量提醒。",
+            notify::TEST_ICON,
             "test",
             false,
         )?;

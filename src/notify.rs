@@ -57,7 +57,7 @@ fn register() -> Result<(), String> {
         link.SetPath(PCWSTR(settings::wide(&exe).as_ptr()))
             .map_err(|e| e.to_string())?;
         link.SetDescription(PCWSTR(
-            settings::wide("PowerDock peripheral battery alerts").as_ptr(),
+            settings::wide("PowerDock device battery alerts").as_ptr(),
         ))
         .map_err(|e| e.to_string())?;
         let properties: IPropertyStore = link.cast().map_err(|e| e.to_string())?;
@@ -75,16 +75,44 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
-pub fn show(title: &str, body: &str, tag: &str, silent: bool) -> Result<(), String> {
-    register()?;
-    let xml = XmlDocument::new().map_err(|e| e.to_string())?;
+fn toast_xml(title: &str, body: &str, status: &str, percent: Option<u8>, silent: bool) -> String {
+    let progress = percent.map_or_else(String::new, |percent| {
+        format!(
+            r#"<progress status="{}" value="{}"/>"#,
+            escape(status),
+            f64::from(percent) / 100.0
+        )
+    });
     let audio = if silent {
         "<audio silent=\"true\"/>"
     } else {
         ""
     };
-    xml.LoadXml(&HSTRING::from(format!("<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{audio}</toast>",escape(title),escape(body)))).map_err(|e|e.to_string())?;
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>{progress}</binding></visual>{audio}</toast>",
+        escape(title),
+        escape(body)
+    )
+}
+pub fn show(
+    title: &str,
+    body: &str,
+    icon: icon::DeviceIcon,
+    tag: &str,
+    silent: bool,
+) -> Result<(), String> {
+    register()?;
+    let xml = XmlDocument::new().map_err(|e| e.to_string())?;
+    xml.LoadXml(&HSTRING::from(toast_xml(
+        title,
+        body,
+        &i18n::device_kind(icon.kind),
+        icon.percent,
+        silent,
+    )))
+    .map_err(|e| e.to_string())?;
     let toast = ToastNotification::CreateToastNotification(&xml).map_err(|e| e.to_string())?;
     toast
         .SetTag(&HSTRING::from(tag))
@@ -559,5 +587,26 @@ mod queue_tests {
             BTreeSet::from(["canonical".into()])
         );
         assert!(!queue.waiting_for_activity());
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::toast_xml;
+
+    #[test]
+    fn progress_shows_battery_value_and_escapes_text() {
+        let xml = toast_xml("Low & battery", "Mouse <15%>", "Mouse", Some(15), true);
+        assert!(xml.contains(r#"<progress status="Mouse" value="0.15"/>"#));
+        assert!(xml.contains("Low &amp; battery"));
+        assert!(xml.contains("Mouse &lt;15%&gt;"));
+        assert!(xml.contains(r#"<audio silent="true"/>"#));
+    }
+
+    #[test]
+    fn unknown_battery_keeps_a_text_only_toast() {
+        let xml = toast_xml("Low battery", "Mouse", "Mouse", None, false);
+        assert!(!xml.contains("<progress"));
+        assert!(!xml.contains("<audio"));
     }
 }
