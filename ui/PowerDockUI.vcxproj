@@ -49,8 +49,13 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <PrecompiledHeader>Use</PrecompiledHeader><PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile><WarningLevel>Level4</WarningLevel>
-      <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8</AdditionalOptions><LanguageStandard>stdcpp20</LanguageStandard><PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;DISABLE_XAML_GENERATED_MAIN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PrecompiledHeader>Use</PrecompiledHeader><PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile><WarningLevel>Level4</WarningLevel><TreatWarningAsError>true</TreatWarningAsError>
+      <!-- Third-party C++/WinRT and Windows App SDK headers are warnings-clean by contract; only our own code must pass /W4 /WX. -->
+      <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
+      <!-- The C++/WinRT pch is large; /MP multiplies its heap per process and exhausts commit. -->
+      <MultiProcessorCompilation>false</MultiProcessorCompilation>
+      <!-- The default 75 MB PCH heap rejects the C++/WinRT pch with C3859/C1076. -->
+      <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8 /Zm400</AdditionalOptions><LanguageStandard>stdcpp20</LanguageStandard><PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;DISABLE_XAML_GENERATED_MAIN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link><SubSystem>Windows</SubSystem><AdditionalDependencies>comctl32.lib;dwmapi.lib;shell32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
@@ -64,6 +69,7 @@
   <ItemGroup><ApplicationDefinition Include="App.xaml" /><Page Include="MainWindow.xaml" /></ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="CommandLine.h" />
     <ClInclude Include="NotificationIcon.h" />
     <ClInclude Include="App.xaml.h"><DependentUpon>App.xaml</DependentUpon></ClInclude>
     <ClInclude Include="MainWindow.xaml.h"><DependentUpon>MainWindow.xaml</DependentUpon></ClInclude>

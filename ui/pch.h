@@ -7,6 +7,7 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <algorithm>
+#include <array>
 #include <string>
 #include <fstream>
 #include <filesystem>

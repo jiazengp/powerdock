@@ -1,13 +1,17 @@
 #include "pch.h"
 #include "NotificationWindow.h"
 #include "Diagnostics.h"
+#include "CommandLine.h"
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Hosting.h>
 #include <winrt/Windows.Foundation.Numerics.h>
+#include <winrt/Windows.System.Threading.h>
 #include <cstdio>
 #include <limits>
 #include <cerrno>
 #include <cmath>
+#include <memory>
+#include <type_traits>
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
@@ -27,10 +31,14 @@ RECT NotificationWorkArea(MONITORINFO const &monitor)
     // An auto-hidden bar may still slide over the work area when revealed.
     for (auto edge : {ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM})
     {
-        APPBARDATA bar{sizeof(bar)};
+        APPBARDATA bar{};
+        bar.cbSize = static_cast<DWORD>(sizeof(bar));
         bar.uEdge = edge;
         bar.rc = screen;
-        const auto hwnd = reinterpret_cast<HWND>(SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar));
+        // SHAppBarMessage returns the appbar window as an opaque handle value.
+        const auto hwnd = reinterpret_cast<HWND>( // NOLINT(performance-no-int-to-ptr): AppBar
+                                                  // returns a handle value.
+            SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &bar));
         RECT bounds{};
         if (!hwnd || !GetWindowRect(hwnd, &bounds))
             continue;
@@ -50,6 +58,8 @@ RECT NotificationWorkArea(MONITORINFO const &monitor)
         case ABE_BOTTOM:
             work.bottom = std::min(work.bottom, screen.bottom - height);
             break;
+        default:
+            break;
         }
     }
     return work;
@@ -62,18 +72,18 @@ void NotificationWindow::ConfigureTransparency()
 {
     const MARGINS margins{};
     check_hresult(DwmExtendFrameIntoClientArea(hwnd, &margins));
-    const auto region = CreateRectRgn(-2, -2, -1, -1);
+    const std::unique_ptr<std::remove_pointer_t<HRGN>, decltype(&DeleteObject)> region{
+        CreateRectRgn(-2, -2, -1, -1), DeleteObject};
     if (!region)
         throw hresult_error(HRESULT_FROM_WIN32(GetLastError()));
-    DWM_BLURBEHIND blur{DWM_BB_ENABLE | DWM_BB_BLURREGION, TRUE, region, FALSE};
-    const auto status = DwmEnableBlurBehindWindow(hwnd, &blur);
-    DeleteObject(region);
-    check_hresult(status);
+    DWM_BLURBEHIND blur{DWM_BB_ENABLE | DWM_BB_BLURREGION, TRUE, region.get(), FALSE};
+    check_hresult(DwmEnableBlurBehindWindow(hwnd, &blur));
 }
 
 void NotificationWindow::UpdateAppearance()
 {
-    HIGHCONTRASTW contrast{sizeof(contrast)};
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = static_cast<DWORD>(sizeof(contrast));
     const bool highContrast =
         !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
         (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
@@ -117,9 +127,18 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments)
         else if (arg == L"--numbered-device-icon")
             numberedIcon = true;
         else if (arg == L"--host" && i + 1 < arguments.size())
-            host = reinterpret_cast<HWND>(_wcstoui64(arguments[++i].c_str(), nullptr, 10));
+        {
+            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++i].c_str(), value))
+                // HWND is an opaque handle delivered as a decimal string by the host.
+                // NOLINTNEXTLINE(performance-no-int-to-ptr): Win32 passes handles as integers.
+                host = reinterpret_cast<HWND>(static_cast<uintptr_t>(value));
+        }
         else if (arg == L"--parent" && i + 1 < arguments.size())
-            parent = wcstoul(arguments[++i].c_str(), nullptr, 10);
+        {
+            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++i].c_str(), value) &&
+                                              value <= std::numeric_limits<DWORD>::max())
+                parent = static_cast<DWORD>(value);
+        }
         else if (arg == L"--reduce-motion")
             reduced = true;
         else if (arg == L"--smoke-test")
@@ -272,7 +291,8 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments)
         }
     }
 
-    MONITORINFO monitor{sizeof(monitor)};
+    MONITORINFO monitor{};
+    monitor.cbSize = static_cast<DWORD>(sizeof(monitor));
     if (!GetMonitorInfoW(primary
                              ? MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)
                              : MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST),
@@ -358,15 +378,21 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments)
     }
 
     auto weak = weak_from_this();
-    const auto refreshAppearance = [weak](auto const &, auto const &) {
-        if (auto self = weak.lock())
-            self->window.DispatcherQueue().TryEnqueue([weak] {
-                if (auto current = weak.lock(); current && current->phase != Phase::Closed)
-                    current->UpdateAppearance();
-            });
+    const auto dispatcher = window.DispatcherQueue();
+    const auto refreshAppearance = [weak, dispatcher](auto const &, auto const &) {
+        dispatcher.TryEnqueue([weak] {
+            if (auto current = weak.lock(); current && current->phase != Phase::Closed)
+            {
+                current->UpdateAppearance();
+                current->appearanceRefreshObserved = true;
+            }
+        });
     };
     effectsChanged = effectSettings.AdvancedEffectsEnabledChanged(auto_revoke, refreshAppearance);
     colorsChanged = effectSettings.ColorValuesChanged(auto_revoke, refreshAppearance);
+    if (smoke)
+        Windows::System::Threading::ThreadPool::RunAsync(
+            [refreshAppearance](auto const &) { refreshAppearance(nullptr, nullptr); });
     window.Closed([weak](auto const &, auto const &) {
         if (auto self = weak.lock())
         {
@@ -397,6 +423,8 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments)
     timer.Tick([weak](auto const &, auto const &) {
         if (auto self = weak.lock())
         {
+            if (self->smoke && !self->appearanceRefreshObserved)
+                return;
             self->timer.Stop();
             if (self->motionProbe)
                 self->Close();
@@ -577,6 +605,11 @@ void NotificationWindow::Close(bool passed)
         return;
     if (smoke && passed)
     {
+        if (!appearanceRefreshObserved)
+        {
+            std::fputs("Notification appearance dispatch failed\n", stderr);
+            passed = false;
+        }
         const auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if (!(style & WS_EX_NOACTIVATE) || !(style & WS_EX_TOOLWINDOW) ||
             GetForegroundWindow() == hwnd || window.AppWindow().IsShownInSwitchers())
@@ -637,6 +670,8 @@ LRESULT CALLBACK NotificationWindow::Subclass(HWND window, UINT message, WPARAM 
         RECT rect{};
         if (GetClientRect(window, &rect))
         {
+            // WM_ERASEBKGND delivers the device context in WPARAM.
+            // NOLINTNEXTLINE(performance-no-int-to-ptr): WM_ERASEBKGND passes an HDC in WPARAM.
             FillRect(reinterpret_cast<HDC>(wp), &rect,
                      static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
             return 1;
@@ -646,10 +681,16 @@ LRESULT CALLBACK NotificationWindow::Subclass(HWND window, UINT message, WPARAM 
     {
         try
         {
-            reinterpret_cast<NotificationWindow *>(data)->ConfigureTransparency();
+            // The owning pointer travels through the window's reference data.
+            reinterpret_cast<NotificationWindow *>( // NOLINT(performance-no-int-to-ptr): subclass
+                                                    // reference data.
+                data)
+                ->ConfigureTransparency();
         }
         catch (hresult_error const &)
         {
+            // Transparency is cosmetic and must not break the window procedure.
+            static_cast<void>(0);
         }
     }
     return DefSubclassProc(window, message, wp, lp);

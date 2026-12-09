@@ -14,7 +14,28 @@ namespace winrt::PowerDockUI::implementation
 {
 namespace
 {
-constexpr int overlayDurations[]{3, 6, 10, 15, 30};
+constexpr std::array<int, 5> overlayDurations{3, 6, 10, 15, 30};
+Windows::Foundation::IAsyncOperation<hstring> ReadLicenseNoticesAsync()
+{
+    co_await resume_background();
+    std::array<wchar_t, 32768> path{};
+    GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    auto base = std::filesystem::path{path.data()}.parent_path().parent_path();
+    std::string notices;
+    for (auto const &name : {L"LICENSE", L"THIRD_PARTY_NOTICES.md"})
+    {
+        std::ifstream file(base / name, std::ios::binary);
+        if (file)
+        {
+            std::string text(65536, '\0');
+            file.read(text.data(), static_cast<std::streamsize>(text.size()));
+            text.resize(static_cast<size_t>(file.gcount()));
+            notices += to_string(hstring{name}) + "\n\n" + text + "\n\n";
+        }
+    }
+    co_return to_hstring(notices);
+}
+
 hstring LocalLogTime(hstring const &timestamp)
 {
     const std::wstring_view value{timestamp.c_str(), timestamp.size()};
@@ -48,9 +69,9 @@ hstring LocalLogTime(hstring const &timestamp)
     SYSTEMTIME local{};
     if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local))
         return timestamp;
-    wchar_t text[6]{};
-    std::swprintf(text, 6, L"%02u:%02u", local.wHour, local.wMinute);
-    return hstring{text};
+    std::array<wchar_t, 6> text{};
+    std::swprintf(text.data(), text.size(), L"%02u:%02u", local.wHour, local.wMinute);
+    return hstring{text.data()};
 }
 std::wstring FormatRecentLogs(JsonArray const &logs)
 {
@@ -359,7 +380,8 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     SystemProxySwitch().IsOn(prefs.GetNamedBoolean(L"follow_system_proxy", true));
     VersionText().Text(Format(
         L"Version", {{L"version", data.GetNamedString(L"application_version", L"development")}}));
-    HIGHCONTRASTW contrast{sizeof(contrast)};
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = static_cast<DWORD>(sizeof(contrast));
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
     const bool highContrast = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
     double textScale = 1;
@@ -369,11 +391,14 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     }
     catch (hresult_error const &)
     {
+        // UISettings is optional; fall back to the default scale.
+        static_cast<void>(0);
     }
     const bool customTextScale = std::abs(textScale - 1.0) > 0.005;
-    AccessibilityStatus().Text(Format(
-        L"SystemAccessibility", {{L"contrast", Text(highContrast ? L"On" : L"Off")},
-                                 {L"scale", to_hstring(static_cast<int>(textScale * 100 + 0.5))}}));
+    AccessibilityStatus().Text(
+        Format(L"SystemAccessibility",
+               {{L"contrast", Text(highContrast ? L"On" : L"Off")},
+                {L"scale", to_hstring(static_cast<int64_t>(std::lround(textScale * 100)))}}));
     AccessibilityStatus().Visibility(highContrast || customTextScale ? Visibility::Visible
                                                                      : Visibility::Collapsed);
     auto update = data.GetNamedObject(L"updates", JsonObject{});
@@ -491,7 +516,7 @@ void MainWindow::GeneralChanged(IInspectable const &sender, SelectionChangedEven
         return;
     if (sender == NotificationStyleChoice())
     {
-        constexpr wchar_t const *values[]{L"windows", L"overlay", L"both"};
+        constexpr std::array<wchar_t const *, 3> values{L"windows", L"overlay", L"both"};
         int index = NotificationStyleChoice().SelectedIndex();
         if (index >= 0 && index < 3)
             PatchPreference(L"notification_style", JsonValue::CreateStringValue(values[index]));
@@ -505,8 +530,8 @@ void MainWindow::GeneralChanged(IInspectable const &sender, SelectionChangedEven
     }
     else if (sender == OverlayPositionChoice())
     {
-        constexpr wchar_t const *values[]{L"top_right", L"bottom_right", L"top_left",
-                                          L"bottom_left"};
+        constexpr std::array<wchar_t const *, 4> values{L"top_right", L"bottom_right", L"top_left",
+                                                        L"bottom_left"};
         int index = OverlayPositionChoice().SelectedIndex();
         if (index >= 0 && index < 4)
             PatchPreference(L"overlay_position", JsonValue::CreateStringValue(values[index]));
@@ -519,14 +544,14 @@ void MainWindow::GeneralChanged(IInspectable const &sender, SelectionChangedEven
     }
     else if (sender == LanguageChoice())
     {
-        constexpr wchar_t const *values[]{L"system", L"zh-CN", L"en-US"};
+        constexpr std::array<wchar_t const *, 3> values{L"system", L"zh-CN", L"en-US"};
         int index = LanguageChoice().SelectedIndex();
         if (index >= 0 && index < 3)
             PatchPreference(L"language", JsonValue::CreateStringValue(values[index]));
     }
     else if (sender == ThemeChoice())
     {
-        constexpr wchar_t const *values[]{L"system", L"light", L"dark"};
+        constexpr std::array<wchar_t const *, 3> values{L"system", L"light", L"dark"};
         int index = ThemeChoice().SelectedIndex();
         if (index >= 0 && index < 3)
             PatchPreference(L"theme", JsonValue::CreateStringValue(values[index]));
@@ -675,42 +700,36 @@ void MainWindow::ApplyUpdatesClick(IInspectable const &, RoutedEventArgs const &
 fire_and_forget MainWindow::LicensesClick(IInspectable const &, RoutedEventArgs const &)
 {
     auto lifetime = get_strong();
-    wchar_t path[32768]{};
-    GetModuleFileNameW(nullptr, path, 32768);
-    auto base = std::filesystem::path{path}.parent_path().parent_path();
-    std::string notices;
-    for (auto const &name : {L"LICENSE", L"THIRD_PARTY_NOTICES.md"})
-    {
-        std::ifstream file(base / name, std::ios::binary);
-        if (file)
-        {
-            std::string text(65536, '\0');
-            file.read(text.data(), text.size());
-            text.resize(static_cast<size_t>(file.gcount()));
-            notices += to_string(hstring{name}) + "\n\n" + text + "\n\n";
-        }
-    }
-    TextBlock text;
-    text.Text(to_hstring(
-        notices.empty() ? "License files are unavailable in this development layout." : notices));
-    text.TextWrapping(TextWrapping::Wrap);
-    text.IsTextSelectionEnabled(true);
-    ScrollViewer scroll;
-    scroll.Content(text);
-    scroll.MaxHeight(400);
-    scroll.MaxWidth(560);
-    ContentDialog dialog;
-    dialog.XamlRoot(Root().XamlRoot());
-    dialog.RequestedTheme(Root().ActualTheme());
-    dialog.Title(box_value(Text(L"LicenseTitle")));
-    dialog.CloseButtonText(Text(L"Dismiss"));
-    dialog.Content(scroll);
     try
     {
+        const auto notices = co_await ReadLicenseNoticesAsync();
+        if (closed)
+            co_return;
+        TextBlock text;
+        text.Text(notices.empty()
+                      ? hstring{L"License files are unavailable in this development layout."}
+                      : notices);
+        text.TextWrapping(TextWrapping::Wrap);
+        text.IsTextSelectionEnabled(true);
+        ScrollViewer scroll;
+        scroll.Content(text);
+        scroll.MaxHeight(400);
+        scroll.MaxWidth(560);
+        ContentDialog dialog;
+        dialog.XamlRoot(Root().XamlRoot());
+        dialog.RequestedTheme(Root().ActualTheme());
+        dialog.Title(box_value(Text(L"LicenseTitle")));
+        dialog.CloseButtonText(Text(L"Dismiss"));
+        dialog.Content(scroll);
         co_await dialog.ShowAsync();
     }
-    catch (hresult_error const &)
+    catch (hresult_error const &error)
     {
+        OutputDebugStringW(error.message().c_str());
+    }
+    catch (std::exception const &error)
+    {
+        OutputDebugStringA(error.what());
     }
 }
 void MainWindow::CopyDiagnosticsClick(IInspectable const &, RoutedEventArgs const &)

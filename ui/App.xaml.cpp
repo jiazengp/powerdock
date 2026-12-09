@@ -4,6 +4,7 @@
 #include "MainWindow.xaml.h"
 #include "Diagnostics.h"
 #include <cstdio>
+#include <memory>
 #include <shobjidl_core.h>
 namespace winrt::PowerDockUI::implementation
 {
@@ -22,12 +23,12 @@ App::App()
 void App::OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const &)
 {
     int count = 0;
-    auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
+    const std::unique_ptr<wchar_t *, decltype(&LocalFree)> argumentOwner{
+        CommandLineToArgvW(GetCommandLineW(), &count), LocalFree};
+    const auto argv = argumentOwner.get();
     std::vector<std::wstring> arguments;
     for (int i = 0; argv && i < count; ++i)
         arguments.emplace_back(argv[i]);
-    if (argv)
-        LocalFree(argv);
     if (std::find(arguments.begin(), arguments.end(), L"--notification") != arguments.end())
     {
         notification = std::make_shared<NotificationWindow>();

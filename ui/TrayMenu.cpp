@@ -118,7 +118,8 @@ void MainWindow::ShowTrayMenu()
     LONG height = static_cast<LONG>(std::ceil(desired.Height * scale));
     POINT cursor{};
     GetCursorPos(&cursor);
-    MONITORINFO monitor{sizeof(monitor)};
+    MONITORINFO monitor{};
+    monitor.cbSize = static_cast<DWORD>(sizeof(monitor));
     GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor);
     width = std::min(width, monitor.rcWork.right - monitor.rcWork.left);
     height = std::min(height, monitor.rcWork.bottom - monitor.rcWork.top);

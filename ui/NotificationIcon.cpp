@@ -10,7 +10,7 @@ namespace
 {
 // The tray renderer in src/icon/notification.rs supplies premultiplied BGRA.
 constexpr int pixelSide = 64;
-constexpr uint32_t pixelBytes = pixelSide * pixelSide * 4;
+constexpr size_t pixelBytes = static_cast<size_t>(pixelSide) * pixelSide * 4;
 constexpr size_t encodedLength = ((pixelBytes + 2) / 3) * 4;
 constexpr double iconSize = 28;
 } // namespace
@@ -53,6 +53,7 @@ FrameworkElement NotificationIcon::Create(std::wstring_view encoded, std::wstrin
         catch (hresult_error const &)
         {
             // A missing or unusable bitmap must not suppress the notification.
+            static_cast<void>(0);
         }
     }
 

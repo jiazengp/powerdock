@@ -31,7 +31,8 @@ void MainWindow::ApplyFrameTheme() noexcept
     } scope{frameUpdating};
     try
     {
-        HIGHCONTRASTW contrast{sizeof(contrast)};
+        HIGHCONTRASTW contrast{};
+        contrast.cbSize = static_cast<DWORD>(sizeof(contrast));
         const bool highContrast =
             !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
             (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
@@ -60,8 +61,8 @@ void MainWindow::ApplyFrameTheme() noexcept
                                         sizeof(actualDark));
         if (preview || FAILED(setDark) || FAILED(setBorder) || FAILED(getDark))
         {
-            char diagnostic[512]{};
-            std::snprintf(diagnostic, sizeof(diagnostic),
+            std::array<char, 512> diagnostic{};
+            std::snprintf(diagnostic.data(), diagnostic.size(),
                           "frame_theme dark=%d high_contrast=%d border_requested=0x%08lX "
                           "border_readback=unsupported dark_actual=%d set_dark=0x%08lX "
                           "set_border=0x%08lX get_dark=0x%08lX\n",
@@ -69,10 +70,10 @@ void MainWindow::ApplyFrameTheme() noexcept
                           static_cast<unsigned long>(setDark),
                           static_cast<unsigned long>(setBorder),
                           static_cast<unsigned long>(getDark));
-            OutputDebugStringA(diagnostic);
+            OutputDebugStringA(diagnostic.data());
             if (preview)
             {
-                std::fputs(diagnostic, stdout);
+                std::fputs(diagnostic.data(), stdout);
                 std::fflush(stdout);
             }
         }
@@ -88,9 +89,9 @@ void MainWindow::ApplyFrameTheme() noexcept
             const auto borderStatus = DwmGetWindowAttribute(
                 hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &borderPixels, sizeof(borderPixels));
             DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-            char probe[320]{};
+            std::array<char, 320> probe{};
             std::snprintf(
-                probe, sizeof(probe),
+                probe.data(), probe.size(),
                 "frame_dwm nc=%d nc_hr=0x%08lX visible_hr=0x%08lX border_px=%u border_hr=0x%08lX "
                 "corner=%d cloaked=%u visible=[%ld,%ld,%ld,%ld] dpi=%u\n",
                 ncRendering, static_cast<unsigned long>(ncStatus),
@@ -98,7 +99,7 @@ void MainWindow::ApplyFrameTheme() noexcept
                 static_cast<unsigned long>(borderStatus), static_cast<int>(currentCorner), cloaked,
                 visibleFrame.left, visibleFrame.top, visibleFrame.right, visibleFrame.bottom,
                 GetDpiForWindow(hwnd));
-            std::fputs(probe, stdout);
+            std::fputs(probe.data(), stdout);
             RECT window{}, client{};
             const BOOL rectangles = GetWindowRect(hwnd, &window) && GetClientRect(hwnd, &client);
             POINT origin{client.left, client.top}, end{client.right, client.bottom};
@@ -106,9 +107,9 @@ void MainWindow::ApplyFrameTheme() noexcept
                 rectangles && ClientToScreen(hwnd, &origin) && ClientToScreen(hwnd, &end);
             const auto style = static_cast<unsigned long>(GetWindowLongPtrW(hwnd, GWL_STYLE));
             const auto extended = static_cast<unsigned long>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-            char diagnostic[640]{};
+            std::array<char, 640> diagnostic{};
             std::snprintf(
-                diagnostic, sizeof(diagnostic),
+                diagnostic.data(), diagnostic.size(),
                 "frame_geometry valid=%d style=0x%08lX exstyle=0x%08lX WS_BORDER=%d WS_DLGFRAME=%d "
                 "WS_THICKFRAME=%d window=[%ld,%ld,%ld,%ld] client=[%ld,%ld,%ld,%ld] "
                 "client_screen=[%ld,%ld,%ld,%ld] insets=[%ld,%ld,%ld,%ld]\n",
@@ -117,13 +118,14 @@ void MainWindow::ApplyFrameTheme() noexcept
                 client.left, client.top, client.right, client.bottom, origin.x, origin.y, end.x,
                 end.y, origin.x - window.left, origin.y - window.top, window.right - end.x,
                 window.bottom - end.y);
-            OutputDebugStringA(diagnostic);
-            std::fputs(diagnostic, stdout);
+            OutputDebugStringA(diagnostic.data());
+            std::fputs(diagnostic.data(), stdout);
             std::fflush(stdout);
         }
     }
     catch (...)
     {
+        // Frame theming is best-effort; a native failure must not block layout.
         OutputDebugStringA("Unable to refresh native frame theme.\n");
     }
 }
@@ -131,7 +133,8 @@ void MainWindow::PlaceWindow()
 {
     POINT point{};
     GetCursorPos(&point);
-    MONITORINFO monitor{sizeof(monitor)};
+    MONITORINFO monitor{};
+    monitor.cbSize = static_cast<DWORD>(sizeof(monitor));
     const RECT placementAnchor =
         hasAnchor ? anchor : RECT{point.x, point.y, point.x + 1, point.y + 1};
     GetMonitorInfoW(MonitorFromRect(&placementAnchor, MONITOR_DEFAULTTONEAREST), &monitor);
@@ -181,8 +184,8 @@ void MainWindow::LayoutDevices()
     for (uint32_t index = 0; index < count; ++index)
     {
         auto card = DeviceRows().Children().GetAt(index).as<FrameworkElement>();
-        Grid::SetRow(card, index / columns);
-        Grid::SetColumn(card, index % columns);
+        Grid::SetRow(card, static_cast<int32_t>(index / columns));
+        Grid::SetColumn(card, static_cast<int32_t>(index % columns));
         Grid::SetColumnSpan(card, 1);
     }
 }

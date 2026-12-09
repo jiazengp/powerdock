@@ -255,6 +255,11 @@ void MainWindow::AdvanceChargingSmoke()
                 "single-device summary did not hide");
         break;
     }
+    case 4:
+    case 5:
+    case 6:
+        // Let the 2.2-second charging hint finish before checking its resting state.
+        break;
     case 7:
         RefreshChargingPresentation();
         require(numberRow().Opacity() == 1 && hintRow().Opacity() == 0 &&
@@ -338,6 +343,9 @@ void MainWindow::AdvanceChargingSmoke()
             smokeCharging = false;
         else
             Close();
+        break;
+    default:
+        require(false, "charging smoke reached an unexpected step");
         break;
     }
 }

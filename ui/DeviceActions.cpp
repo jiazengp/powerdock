@@ -22,11 +22,14 @@ struct DeviceTypeOption
     wchar_t const *glyph;
 };
 
-constexpr DeviceTypeOption deviceTypes[]{
-    {L"auto", L"DeviceTypeAutomatic", L"\uE721"},    {L"mouse", L"DeviceKindMouse", L"\uE962"},
-    {L"keyboard", L"DeviceKindKeyboard", L"\uE765"}, {L"headset", L"DeviceKindHeadset", L"\uE7F6"},
-    {L"gamepad", L"DeviceKindGamepad", L"\uE7FC"},   {L"phone", L"DeviceKindPhone", L"\uE8EA"},
-    {L"other", L"DeviceTypeOther", L"\uE975"},
+constexpr std::array<DeviceTypeOption, 7> deviceTypes{
+    DeviceTypeOption{L"auto", L"DeviceTypeAutomatic", L"\uE721"},
+    DeviceTypeOption{L"mouse", L"DeviceKindMouse", L"\uE962"},
+    DeviceTypeOption{L"keyboard", L"DeviceKindKeyboard", L"\uE765"},
+    DeviceTypeOption{L"headset", L"DeviceKindHeadset", L"\uE7F6"},
+    DeviceTypeOption{L"gamepad", L"DeviceKindGamepad", L"\uE7FC"},
+    DeviceTypeOption{L"phone", L"DeviceKindPhone", L"\uE8EA"},
+    DeviceTypeOption{L"other", L"DeviceTypeOther", L"\uE975"},
 };
 
 DeviceTypeOption const &TypeOption(std::wstring_view kind)

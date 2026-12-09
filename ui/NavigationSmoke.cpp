@@ -330,8 +330,15 @@ void MainWindow::AdvanceNavigationSmoke()
         std::fflush(stdout);
         self->CloseTrayMenu();
         break;
+    case 11:
+    case 12:
+        // Deliberately idle steps: the tray menu needs a few ticks to close.
+        break;
     case 13:
         require(false, "dismissed menu left frontend running");
+        break;
+    default:
+        require(false, "navigation smoke reached an unexpected step");
         break;
     }
     return;

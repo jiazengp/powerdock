@@ -1,13 +1,16 @@
 #include "pch.h"
+#include "CommandLine.h"
 #include "Diagnostics.h"
 #include "MainWindow.xaml.h"
 #include <cerrno>
 #include <cwchar>
 #include <cstdio>
+#include <memory>
+#include <limits>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
 #if __has_include("MainWindow.g.cpp")
-#include "MainWindow.g.cpp"
+#include "MainWindow.g.cpp" // NOLINT(bugprone-suspicious-include): XAML code-behind
 #endif
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -25,7 +28,9 @@ MainWindow::MainWindow()
     InitializeComponent();
     int count = 0;
     ElementTheme previewTheme = ElementTheme::Default;
-    auto arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    const std::unique_ptr<wchar_t *, decltype(&LocalFree)> argumentOwner{
+        CommandLineToArgvW(GetCommandLineW(), &count), LocalFree};
+    const auto arguments = argumentOwner.get();
     for (int index = 1; arguments && index < count; ++index)
     {
         std::wstring_view option(arguments[index]);
@@ -42,9 +47,17 @@ MainWindow::MainWindow()
         else if (option == L"--keep-open")
             keepOpen = true;
         else if (option == L"--host" && index + 1 < count)
-            host = reinterpret_cast<HWND>(_wcstoui64(arguments[++index], nullptr, 10));
+        {
+            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++index], value))
+                // NOLINTNEXTLINE(performance-no-int-to-ptr): Win32 passes handles as integers.
+                host = reinterpret_cast<HWND>(static_cast<uintptr_t>(value));
+        }
         else if (option == L"--parent" && index + 1 < count)
-            parentPid = static_cast<DWORD>(_wcstoui64(arguments[++index], nullptr, 10));
+        {
+            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++index], value) &&
+                                              value <= std::numeric_limits<DWORD>::max())
+                parentPid = static_cast<DWORD>(value);
+        }
         else if (option == L"--page" && index + 1 < count)
         {
             const std::wstring_view page(arguments[++index]);
@@ -53,7 +66,7 @@ MainWindow::MainWindow()
         }
         else if (option == L"--anchor" && index + 4 < count)
         {
-            LONG values[4]{};
+            std::array<LONG, 4> values{};
             bool valid = true;
             for (int offset = 0; offset < 4; ++offset)
             {
@@ -81,8 +94,6 @@ MainWindow::MainWindow()
                 previewTheme = ElementTheme::Dark;
         }
     }
-    if (arguments)
-        LocalFree(arguments);
     if (!host)
         preview = true;
     Window window = *this;
@@ -137,10 +148,10 @@ MainWindow::MainWindow()
     });
     const auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW);
-    wchar_t modulePath[32768]{};
-    GetModuleFileNameW(nullptr, modulePath, 32768);
+    std::array<wchar_t, 32768> modulePath{};
+    GetModuleFileNameW(nullptr, modulePath.data(), static_cast<DWORD>(modulePath.size()));
     const auto iconPath =
-        std::filesystem::path{modulePath}.parent_path() / L"Assets" / L"PowerDock.ico";
+        std::filesystem::path{modulePath.data()}.parent_path() / L"Assets" / L"PowerDock.ico";
     AppWindow().SetTitleBarIcon(iconPath.wstring());
     AppWindow().SetTaskbarIcon(iconPath.wstring());
     int corner = DWMWCP_ROUND;
@@ -283,7 +294,10 @@ MainWindow::~MainWindow()
 LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR,
                                       DWORD_PTR reference)
 {
-    auto self = reinterpret_cast<MainWindow *>(reference);
+    // SetWindowSubclass owns this pointer for the lifetime of the window.
+    auto self =
+        reinterpret_cast<MainWindow *>( // NOLINT(performance-no-int-to-ptr): DWORD_PTR round-trip.
+            reference);
     if (message == WM_NCDESTROY)
     {
         RemoveWindowSubclass(window, Subclass, 1);
@@ -307,6 +321,8 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
     if (message == WM_COPYDATA && self->host && wp == reinterpret_cast<WPARAM>(self->host) &&
         self->ParentAlive())
     {
+        // WM_COPYDATA guarantees LPARAM points at a COPYDATASTRUCT.
+        // NOLINTNEXTLINE(performance-no-int-to-ptr): WM_COPYDATA contract.
         auto data = reinterpret_cast<COPYDATASTRUCT const *>(lp);
         if (data && data->lpData)
         {
@@ -323,6 +339,7 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
             }
             catch (...)
             {
+                // Win32 callbacks must not let an unknown exception unwind into user32.
                 self->pendingState.clear();
                 OutputDebugStringW(L"Rejected frontend state at the Win32 boundary.");
                 return FALSE;
@@ -341,6 +358,8 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
     if (message == WM_GETMINMAXINFO && lp)
     {
         const auto result = DefSubclassProc(window, message, wp, lp);
+        // WM_GETMINMAXINFO guarantees LPARAM points at a MINMAXINFO.
+        // NOLINTNEXTLINE(performance-no-int-to-ptr): WM_GETMINMAXINFO contract.
         auto info = reinterpret_cast<MINMAXINFO *>(lp);
         const double scale = GetDpiForWindow(window) / 96.0;
         info->ptMinTrackSize =
@@ -373,7 +392,7 @@ void MainWindow::ThresholdChanged(IInspectable const &, SelectionChangedEventArg
 {
     if (!updating)
     {
-        constexpr WORD ids[]{200, 210, 220, 230};
+        constexpr std::array<WORD, 4> ids{200, 210, 220, 230};
         int selected = ThresholdChoice().SelectedIndex();
         if (selected >= 0 && selected < 4)
             SendCommand(ids[selected]);
@@ -383,7 +402,7 @@ void MainWindow::IntervalChanged(IInspectable const &, SelectionChangedEventArgs
 {
     if (!updating)
     {
-        constexpr WORD ids[]{330, 360, 420};
+        constexpr std::array<WORD, 3> ids{330, 360, 420};
         int selected = IntervalChoice().SelectedIndex();
         if (selected >= 0 && selected < 3)
             SendCommand(ids[selected]);

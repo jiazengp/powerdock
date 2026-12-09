@@ -202,7 +202,7 @@ void MainWindow::ReceiveState(std::string_view bytes)
         auto name = card.FindName(L"CardName").as<TextBlock>();
         name.Text(device.GetNamedString(L"name", Text(L"AppName")));
         ToolTipService::SetToolTip(name, box_value(name.Text()));
-        auto value = device.Lookup(L"percent");
+        auto value = device.GetNamedValue(L"percent", JsonValue::CreateNullValue());
         const bool known = value.ValueType() == JsonValueType::Number;
         const auto batteryDisplay = battery.GetNamedString(L"display", hstring{L"--"});
         card.FindName(L"CardPercent")

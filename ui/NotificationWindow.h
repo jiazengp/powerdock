@@ -43,6 +43,7 @@ struct NotificationWindow : std::enable_shared_from_this<NotificationWindow>
     HWND hwnd{nullptr}, host{nullptr};
     DWORD parent{0};
     bool reduced{false}, smoke{false}, sound{false}, motionProbe{false};
+    bool appearanceRefreshObserved{false};
     int preparedFrames{0};
     unsigned long duration{6};
     unsigned long transparencyPercent{20}, effectiveTransparency{0};

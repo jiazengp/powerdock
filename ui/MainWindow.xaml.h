@@ -8,7 +8,7 @@ namespace winrt::PowerDockUI::implementation
 struct MainWindow : MainWindowT<MainWindow>
 {
     MainWindow();
-    ~MainWindow();
+    ~MainWindow() override;
     void RefreshClick(Windows::Foundation::IInspectable const &,
                       Microsoft::UI::Xaml::RoutedEventArgs const &);
     void SettingsClick(Windows::Foundation::IInspectable const &,
