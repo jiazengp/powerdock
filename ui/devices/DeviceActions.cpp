@@ -66,7 +66,9 @@ void MainWindow::NavigatePage(int page)
 {
     PowerDockTrace(L"page_navigated",
                    Windows::Data::Json::JsonObject::Parse(L"{\"page\":" + to_hstring(page) + L"}"));
-    const bool changed = settingsPage != (page != 0);
+    const auto targetPage =
+        page != 0 ? SettingsPage().as<FrameworkElement>() : BatteryPage().as<FrameworkElement>();
+    const bool changed = PageHost().Content() != targetPage;
     settingsPage = page != 0;
     BatteryPage().Visibility(settingsPage ? Visibility::Collapsed : Visibility::Visible);
     SettingsPage().Visibility(settingsPage ? Visibility::Visible : Visibility::Collapsed);
@@ -76,9 +78,9 @@ void MainWindow::NavigatePage(int page)
     else if (settingsPage && !SettingsPage().SelectedItem())
         SettingsPage().SelectedItem(GeneralNav());
     if (changed)
-        AnimatePage(settingsPage ? SettingsPage().as<FrameworkElement>()
-                                 : BatteryPage().as<FrameworkElement>(),
-                    0);
+        for (auto const &item : DeviceRows().Children())
+            SetCardTransitions(item.as<FrameworkElement>(), false);
+    SetPageContent(PageHost(), targetPage, 0);
     if (!placed)
         PlaceWindow();
     if (hasActivated)

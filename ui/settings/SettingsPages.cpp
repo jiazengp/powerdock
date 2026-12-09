@@ -2,9 +2,8 @@
 #include "DeviceState.h"
 #include "HostProtocol.h"
 #include "MainWindow.xaml.h"
-#include <winrt/Microsoft.UI.Xaml.Hosting.h>
-#include <winrt/Microsoft.UI.Composition.h>
-#include <winrt/Windows.Foundation.Numerics.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include "Diagnostics.h"
 #include <cmath>
 #include <cwchar>
@@ -170,27 +169,23 @@ void MainWindow::ApplyLabels()
                     menu.Text(label);
                 else if (auto toggle = element.try_as<ToggleSwitch>())
                 {
-                    TextBlock header;
-                    header.Text(label);
-                    header.TextWrapping(TextWrapping::Wrap);
-                    toggle.Header(header);
                     toggle.OnContent(box_value(hstring{}));
                     toggle.OffContent(box_value(hstring{}));
-                }
-                else if (auto combo = element.try_as<ComboBox>())
-                {
-                    TextBlock header;
-                    header.Text(label);
-                    header.TextWrapping(TextWrapping::Wrap);
-                    combo.Header(header);
                 }
                 else if (auto number = element.try_as<NumberBox>())
                     number.Header(box_value(label));
                 else if (auto expander = element.try_as<Expander>())
-                    expander.Header(box_value(label));
+                {
+                    TextBlock header;
+                    header.Text(label);
+                    header.TextWrapping(TextWrapping::Wrap);
+                    expander.Header(header);
+                }
                 else if (auto content = element.try_as<ContentControl>())
                 {
-                    if (!content.Content().try_as<FontIcon>())
+                    if (const auto contentText = content.Content().try_as<TextBlock>())
+                        contentText.Text(label);
+                    else if (!content.Content().try_as<FontIcon>())
                         content.Content(box_value(label));
                     if (element.try_as<Button>())
                         ToolTipService::SetToolTip(element, box_value(label));
@@ -232,6 +227,12 @@ void MainWindow::ApplyLabels()
             }
         }
     };
+    for (const auto &page :
+         {BatteryPage().as<FrameworkElement>(), SettingsPage().as<FrameworkElement>(),
+          GeneralPanel().as<FrameworkElement>(), NotificationsPanel().as<FrameworkElement>(),
+          AboutPanel().as<FrameworkElement>()})
+        if (!page.Parent())
+            visit(page);
     visit(Root());
     if (auto feedback = DeviceTypeFeedback(); feedback.IsOpen())
         feedback.Message(Text(unbox_value<hstring>(feedback.Tag())));
@@ -367,7 +368,7 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     CompactFlyoutSwitch().IsOn(data.GetNamedBoolean(L"compact_enabled", true));
     const bool reduceMotion = data.GetNamedBoolean(L"reduce_motion", false);
     MotionSwitch().IsOn(reduceMotion);
-    if (reduceMotion)
+    if (!AnimationsEnabled(data))
         StopPageMotion();
     for (auto const &control : {LanguageChoice(), ThemeChoice(), IntervalChoice(),
                                 ThresholdChoice(), NotificationStyleChoice()})
@@ -407,7 +408,6 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
                                                                      : Visibility::Collapsed);
     auto update = data.GetNamedObject(L"updates", JsonObject{});
     auto state = update.GetNamedString(L"state", preview ? L"demo" : L"idle");
-
     hstring key = L"UpdateIdle";
     for (auto const &[value, label] : std::initializer_list<std::pair<hstring, hstring>>{
              {L"checking", L"UpdateChecking"},
@@ -444,15 +444,18 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
                                                             : Visibility::Collapsed);
     RestartUpdateButton().Visibility(state == L"ready" ? Visibility::Visible
                                                        : Visibility::Collapsed);
+    UpdateActions().Visibility(showCheck || state == L"available" || state == L"ready"
+                                   ? Visibility::Visible
+                                   : Visibility::Collapsed);
     UpdateBuildLink().Visibility(state == L"legacy" ? Visibility::Visible : Visibility::Collapsed);
     auto progress = update.GetNamedValue(L"progress", JsonValue::CreateNullValue());
     const bool known = progress.ValueType() == JsonValueType::Number;
     const bool animations = AnimationsEnabled(latestState);
-    UpdateProgress().Visibility(busy && animations ? Visibility::Visible : Visibility::Collapsed);
-
-    if (busy && known && !animations)
-        UpdateStatusText().Text(UpdateStatusText().Text() + L" · " +
-                                to_hstring(static_cast<int>(progress.GetNumber())) + L"%");
+    UpdateProgress().Visibility(busy && (known || animations) ? Visibility::Visible
+                                                              : Visibility::Collapsed);
+    UpdateProgressText().Visibility(busy && known ? Visibility::Visible : Visibility::Collapsed);
+    UpdateProgressText().Text(known ? to_hstring(static_cast<int64_t>(progress.GetNumber())) + L"%"
+                                    : hstring{});
     UpdateProgress().IsIndeterminate(busy && !known && animations);
     if (known)
         UpdateProgress().Value(progress.GetNumber());
@@ -460,7 +463,6 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     auto notes = update.GetNamedString(L"notes", L"");
     ReleaseNotesText().Text(notes);
     NotesExpander().Visibility(notes.empty() ? Visibility::Collapsed : Visibility::Visible);
-
     auto details = update.GetNamedString(L"details", L"");
     UpdateDetailsText().Text(details);
     DetailsExpander().Visibility(details.empty() ? Visibility::Collapsed : Visibility::Visible);
@@ -628,46 +630,25 @@ void MainWindow::RefreshWindowTitle()
 }
 void MainWindow::StopPageMotion()
 {
-    if (!animatedPage)
-        return;
-    using Microsoft::UI::Composition::ICompositionAnimationBase;
-    if (pageFade)
-        animatedPage.StopAnimation(pageFade.as<ICompositionAnimationBase>());
-    if (pageSlide)
-        animatedPage.StopAnimation(pageSlide.as<ICompositionAnimationBase>());
-    animatedPage.Opacity(1);
-    animatedPage.Translation({0, 0, 0});
-    animatedPage = nullptr;
-    pageFade = nullptr;
-    pageSlide = nullptr;
+    PageHost().ContentTransitions(nullptr);
+    SettingsBodyHost().ContentTransitions(nullptr);
 }
-void MainWindow::AnimatePage(FrameworkElement const &page, float direction)
+void MainWindow::SetPageContent(ContentControl const &targetHost, FrameworkElement const &page,
+                                float direction)
 {
-    StopPageMotion();
-    if (updating || !hasActivated || !page.XamlRoot() || !AnimationsEnabled(latestState))
+    if (targetHost.Content() == page)
         return;
-    using Hosting::ElementCompositionPreview;
-    auto compositor = ElementCompositionPreview::GetElementVisual(page).Compositor();
-    auto easing = compositor.CreateCubicBezierEasingFunction({0.2f, 0}, {0, 1});
-    auto fade = compositor.CreateScalarKeyFrameAnimation();
-    fade.InsertKeyFrame(0, 0);
-    fade.InsertKeyFrame(1, 1, easing);
-    fade.Duration(std::chrono::milliseconds(150));
-    auto slide = compositor.CreateVector3KeyFrameAnimation();
-    slide.InsertKeyFrame(0, {direction * 12, direction == 0 ? 8.0f : 0.0f, 0});
-    slide.InsertKeyFrame(1, {0, 0, 0}, easing);
-    slide.Duration(std::chrono::milliseconds(150));
-    // XAML owns these rendering properties. Use its supported animation facade
-    // instead of looking for a Translation property on Composition Visual.
-    fade.Target(L"Opacity");
-    slide.Target(L"Translation");
-    page.Opacity(1);
-    page.Translation({0, 0, 0});
-    animatedPage = page;
-    pageFade = fade;
-    pageSlide = slide;
-    page.StartAnimation(fade);
-    page.StartAnimation(slide);
+    using namespace Microsoft::UI::Xaml::Media::Animation;
+    TransitionCollection transitions;
+    if (!updating && hasActivated && targetHost.IsLoaded() && AnimationsEnabled(latestState))
+    {
+        ContentThemeTransition transition;
+        transition.HorizontalOffset(direction * 12);
+        transition.VerticalOffset(direction == 0 ? 8 : 0);
+        transitions.Append(transition);
+    }
+    targetHost.ContentTransitions(transitions);
+    targetHost.Content(page);
 }
 void MainWindow::SettingsNavigationChanged(NavigationView const &sender,
                                            NavigationViewSelectionChangedEventArgs const &)
@@ -685,10 +666,11 @@ void MainWindow::SettingsNavigationChanged(NavigationView const &sender,
     {
         SettingsScroll().ChangeView(
             nullptr, box_value(0.0).as<Windows::Foundation::IReference<double>>(), nullptr, true);
-        AnimatePage(next == 0   ? GeneralPanel().as<FrameworkElement>()
-                    : next == 1 ? NotificationsPanel().as<FrameworkElement>()
-                                : AboutPanel().as<FrameworkElement>(),
-                    next > previous ? 1.0f : -1.0f);
+        SetPageContent(SettingsBodyHost(),
+                       next == 0   ? GeneralPanel().as<FrameworkElement>()
+                       : next == 1 ? NotificationsPanel().as<FrameworkElement>()
+                                   : AboutPanel().as<FrameworkElement>(),
+                       next > previous ? 1.0f : -1.0f);
     }
 }
 

@@ -129,8 +129,7 @@ void MainWindow::ShowTrayMenu()
     menuWindow.as<IWindowNative>()->get_WindowHandle(&menuHwnd);
     auto style = GetWindowLongPtrW(menuHwnd, GWL_EXSTYLE);
     SetWindowLongPtrW(menuHwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
-    int corner = DWMWCP_ROUND;
-    DwmSetWindowAttribute(menuHwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+    ApplyWindowCorner(menuHwnd);
 
     // Measure the real native menu (including Windows text scaling), then fit it
     // to the taskbar monitor work area, including left/right or auto-hide taskbars.

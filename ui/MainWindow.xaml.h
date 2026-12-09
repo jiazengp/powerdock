@@ -102,17 +102,12 @@ struct MainWindow : MainWindowT<MainWindow>
     struct CompactMotion
     {
         Windows::Foundation::IInspectable animation{nullptr};
-        Windows::Foundation::IInspectable metadataAnimation{nullptr};
-        Microsoft::UI::Xaml::FrameworkElement metadataTarget{nullptr};
-        std::optional<double> metadataOverflow;
         uint64_t revision{};
     };
     std::map<std::wstring, CompactMotion> compactMotions;
     bool CompactAnimationsEnabled() const;
     void SetCompactActiveDevice(hstring const &id, bool focusList = true);
     void UpdateCompactFocus();
-    void UpdateCompactMetadataMotion(Microsoft::UI::Xaml::FrameworkElement const &row);
-    void StopCompactMetadataMotion(CompactMotion &motion);
     Windows::Foundation::Rect compactFocusBounds{};
     Windows::Foundation::Size compactFocusSize{};
     bool compactActiveReady{false};
@@ -137,11 +132,14 @@ struct MainWindow : MainWindowT<MainWindow>
     void ReceiveState(std::string_view json);
     bool ParentAlive() const;
     void ApplyFrameTheme() noexcept;
+    static DWM_WINDOW_CORNER_PREFERENCE ApplyWindowCorner(HWND window) noexcept;
     void PlaceWindow();
     void LayoutDevices();
+    void SetCardTransitions(Microsoft::UI::Xaml::FrameworkElement const &card, bool entering);
     void RefreshChargingPresentation();
     void AdvanceChargingSmoke();
     void AdvanceNavigationSmoke();
+    void AdvanceUpdateSmoke();
     struct ChargingState
     {
         bool observed{false}, charging{false};
@@ -173,18 +171,17 @@ struct MainWindow : MainWindowT<MainWindow>
                    std::initializer_list<std::pair<std::wstring, hstring>> values) const;
     void ApplyLabels();
     void RefreshWindowTitle();
-    void AnimatePage(Microsoft::UI::Xaml::FrameworkElement const &, float direction);
+    void SetPageContent(Microsoft::UI::Xaml::Controls::ContentControl const &host,
+                        Microsoft::UI::Xaml::FrameworkElement const &page, float direction);
     void StopPageMotion();
-    Microsoft::UI::Xaml::FrameworkElement animatedPage{nullptr};
-    Windows::Foundation::IInspectable pageFade{nullptr}, pageSlide{nullptr};
     int selectedSettingsTab{-1};
     void UpdatePreferences(Windows::Data::Json::JsonObject const &);
-
     bool PatchPreference(hstring const &, Windows::Data::Json::IJsonValue const &);
     bool placed{false};
     bool smokeTest{false};
     bool smokeNavigation{false};
     bool smokeCharging{false};
+    bool smokeUpdates{false};
     int smokeTicks{0};
     static LRESULT CALLBACK Subclass(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 };

@@ -453,17 +453,28 @@ void MainWindow::AdvanceCompactSmoke()
         SetCompactActiveDevice(L"2");
         break;
     }
-    case 13:
-        if (CompactAnimationsEnabled())
-            require(compactMotions.at(L"2").metadataAnimation &&
-                        compactMotions.at(L"2").metadataOverflow.value_or(0) > 0,
-                    "overflowing single-line metadata has no horizontal motion");
+    case 13: {
+        const auto row = trayFlyoutDevices.Items().GetAt(2).as<FrameworkElement>();
+        const auto viewport = row.FindName(L"CompactMetadataViewport").as<ScrollViewer>();
+        require(viewport.ScrollableWidth() > 0,
+                "long metadata must remain available through native horizontal scrolling");
+        viewport.ChangeView(
+            box_value(viewport.ScrollableWidth()).as<Windows::Foundation::IReference<double>>(),
+            nullptr, nullptr, true);
+        break;
+    }
+    case 14: {
+        const auto row = trayFlyoutDevices.Items().GetAt(2).as<FrameworkElement>();
+        const auto viewport = row.FindName(L"CompactMetadataViewport").as<ScrollViewer>();
+        require(std::abs(viewport.HorizontalOffset() - viewport.ScrollableWidth()) < 1,
+                "the end of long metadata cannot be reached");
         SetCompactActiveDevice(L"1");
-        require(!compactMotions.at(L"2").metadataAnimation,
-                "switching devices left the old metadata animation running");
+        require(row.FindName(L"CompactDeviceMetadata").as<TextBlock>().Translation().x == 0,
+                "metadata moves independently of the user's scroll position");
         SetCompactActiveDevice(L"");
         break;
-    case 14:
+    }
+    case 15:
         require(!Microsoft::UI::Xaml::Hosting::ElementCompositionPreview::GetElementVisual(
                      trayFlyoutContent.FindName(L"CompactContentHost").as<UIElement>())
                      .Clip(),

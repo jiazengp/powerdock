@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Executable,
-  [ValidateSet('battery','settings','tray','compact','navigation','charging','notification')][string[]]$Pages=@('battery','settings','tray','compact','navigation','charging','notification'))
+  [ValidateSet('battery','settings','tray','compact','navigation','charging','updates','notification')][string[]]$Pages=@('battery','settings','tray','compact','navigation','charging','updates','notification'))
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../lib/Common.ps1')
 foreach($theme in @('light','dark')){
@@ -17,8 +17,8 @@ foreach($theme in @('light','dark')){
     }
     foreach($scenario in $scenarios){
     $position = $scenario.Position
-    $mode=if($page -eq 'navigation'){'--smoke-navigation'}elseif($page -eq 'charging'){'--smoke-charging'}elseif($page -eq 'compact'){'--smoke-compact'}else{'--smoke-test'}
-    $launchPage=if($page -eq 'navigation'){'tray'}elseif($page -eq 'charging'){'battery'}else{$page}
+    $mode=if($page -eq 'navigation'){'--smoke-navigation'}elseif($page -eq 'charging'){'--smoke-charging'}elseif($page -eq 'compact'){'--smoke-compact'}elseif($page -eq 'updates'){'--smoke-updates'}else{'--smoke-test'}
+    $launchPage=if($page -eq 'navigation'){'tray'}elseif($page -eq 'charging'){'battery'}elseif($page -eq 'updates'){'settings'}else{$page}
     $notificationTitle='PowerDock 提醒测试'
     $notificationBody='Mouse · 15% / 设备低电量。请连接充电。'
     if($page -eq 'notification' -and $position -eq 'bottom-right'){
@@ -45,7 +45,7 @@ foreach($theme in @('light','dark')){
     $command=Invoke-NativeCommand -FilePath ([IO.Path]::GetFullPath($Executable)) -Arguments $launchArguments -TimeoutSeconds 15 -Name "WinUI $theme $page"
     $output=$command.Output
     if($page -eq 'notification'){Write-Output ($output.Trim())}
-    if($output -notmatch 'WinUI (startup|navigation|charging|compact|notification) passed'){throw "WinUI $theme $page startup failed: $output $($command.Error)"}
+    if($output -notmatch 'WinUI (startup|navigation|charging|compact|updates|notification) passed'){throw "WinUI $theme $page startup failed: $output $($command.Error)"}
     if($page -eq 'notification' -and $scenario.Transparency -eq 100 -and $output -notmatch 'Numbered icon backing: alpha=255'){
         throw 'Fully transparent notification lost the numbered icon backing.'
     }

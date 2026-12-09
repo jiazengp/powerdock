@@ -37,6 +37,8 @@ https://github.com/microsoft/WindowsAppSDK-Samples/tree/f1be017f26a0feae4c8dc805
 - 设置页使用顶部 `NavigationView`，包含常规、提醒和关于；标题栏左侧可返回设备总览。
 - 设备页顶部保留刷新、排序和设置按钮；`MenuFlyout` 使用真实 WinUI 控件。
 - 不使用私有 uxtheme、InputSiteWindowClass 补丁或全局 Hook。
+- 页面复用具名内容，通过原生 `ContentThemeTransition` 切换；卡片仅在新增时入场，位置变化使用 `RepositionThemeTransition`，普通快照不会重播入场。
+- 设置项统一按标题、说明、控件的顺序从上到下排列；文字使用 WinUI 文字样式和系统语义画刷。
 
 ## 语言与主题
 

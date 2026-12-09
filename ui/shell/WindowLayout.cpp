@@ -16,6 +16,25 @@ bool MainWindow::ParentAlive() const
     return host && IsWindow(host) && GetWindowThreadProcessId(host, &process) &&
            process == parentPid;
 }
+DWM_WINDOW_CORNER_PREFERENCE MainWindow::ApplyWindowCorner(HWND window) noexcept
+{
+    HIGHCONTRASTW contrast{};
+    contrast.cbSize = static_cast<DWORD>(sizeof(contrast));
+    const bool highContrast =
+        !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
+        (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
+    const auto requested = highContrast ? DWMWCP_DEFAULT : DWMWCP_ROUND;
+    DWM_WINDOW_CORNER_PREFERENCE current{};
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &current,
+                                     sizeof(current))) ||
+        current != requested)
+        DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &requested,
+                              sizeof(requested));
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &current,
+                                     sizeof(current))))
+        current = requested;
+    return current;
+}
 void MainWindow::ApplyFrameTheme() noexcept
 {
     if (closed || !frameReady || !hwnd || !IsWindow(hwnd) || frameUpdating)
@@ -36,16 +55,10 @@ void MainWindow::ApplyFrameTheme() noexcept
         const bool highContrast =
             !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
             (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-        const auto corner = highContrast ? DWMWCP_DEFAULT : DWMWCP_ROUND;
-        DWM_WINDOW_CORNER_PREFERENCE currentCorner{};
-        if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &currentCorner,
-                                         sizeof(currentCorner))) ||
-            currentCorner != corner)
-            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+        const auto currentCorner = ApplyWindowCorner(hwnd);
         const BOOL dark = !highContrast && Root().ActualTheme() == ElementTheme::Dark;
-        const COLORREF requestedBorder = frameProbe && preview && frameMarker ? RGB(255, 0, 255)
-                                         : highContrast                       ? DWMWA_COLOR_DEFAULT
-                                                                              : DWMWA_COLOR_NONE;
+        const COLORREF requestedBorder =
+            frameProbe && preview && frameMarker ? RGB(255, 0, 255) : DWMWA_COLOR_DEFAULT;
         BOOL actualDark = FALSE;
         auto getDark = DwmGetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &actualDark,
                                              sizeof(actualDark));

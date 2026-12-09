@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Diagnostics.h"
+#include "DeviceState.h"
 #include "MainWindow.xaml.h"
 #include <cstdio>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
@@ -46,6 +47,76 @@ void MainWindow::AdvanceNavigationSmoke()
         break;
     case 5: {
         require(self->NotificationsPanel().Visibility() == Visibility::Visible, "notification tab");
+        const auto initialSize = self->AppWindow().Size();
+        self->SettingsPage().SelectedItem(self->GeneralNav());
+        const auto general = self->GeneralPanel();
+        const auto scale = GetDpiForWindow(hwnd) / 96.0;
+        self->AppWindow().Resize({static_cast<int32_t>(360 * scale), initialSize.Height});
+        self->Root().UpdateLayout();
+        const auto label = self->LanguageRow().Children().GetAt(0).as<FrameworkElement>();
+        const auto choice = self->LanguageChoice();
+        const auto choiceBounds =
+            choice.TransformToVisual(self->LanguageRow()).TransformPoint({0, 0});
+        const auto labelBounds =
+            label.TransformToVisual(self->LanguageRow()).TransformPoint({0, 0});
+        require(choiceBounds.Y >= labelBounds.Y + label.ActualHeight() &&
+                    choiceBounds.X + choice.ActualWidth() <= self->LanguageRow().ActualWidth() + 1,
+                "narrow settings overlap their labels or clip the selector");
+        require(self->DiagnosticsActions().ColumnDefinitions().Size() == 3,
+                "diagnostics actions must stay on one row");
+        require(self->DiagnosticsActions().HorizontalAlignment() == HorizontalAlignment::Right,
+                "diagnostics actions must stay aligned to the lower-right edge");
+        self->AppWindow().Resize({static_cast<int32_t>(1200 * scale), initialSize.Height});
+        self->Root().UpdateLayout();
+        const auto wideContentLeft = self->SettingsContent()
+                                         .TransformToVisual(self->SettingsScroll())
+                                         .TransformPoint({0, 0})
+                                         .X;
+        require(wideContentLeft >= -1 && wideContentLeft <= 1 &&
+                    self->SettingsContent().ActualWidth() <= 721,
+                "wide settings content must stay left aligned");
+        self->SettingsPage().SelectedItem(self->AboutNav());
+        self->SettingsPage().SelectedItem(self->GeneralNav());
+        require(self->GeneralPanel() == general && self->SettingsBodyHost().Content() == general &&
+                    self->PageHost().Content() == self->SettingsPage(),
+                "rapid navigation recreated a page or retained the wrong content");
+        self->AppWindow().Resize(initialSize);
+        self->SettingsPage().SelectedItem(self->AboutNav());
+        self->Root().UpdateLayout();
+        const auto collapsedDiagnosticsWidth = self->DiagnosticsExpander().ActualWidth();
+        const auto previousLogs = self->RecentLogText().Text();
+        const auto previousLogVisibility = self->RecentLogCard().Visibility();
+        const auto diagnosticsWasExpanded = self->DiagnosticsExpander().IsExpanded();
+        self->RecentLogText().Text(
+            L"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+            L"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+        self->RecentLogCard().Visibility(Visibility::Visible);
+        self->DiagnosticsExpander().IsExpanded(true);
+        self->Root().UpdateLayout();
+        const auto expandedDiagnosticsWidth = self->DiagnosticsExpander().ActualWidth();
+        require(expandedDiagnosticsWidth >= collapsedDiagnosticsWidth - 1 &&
+                    expandedDiagnosticsWidth <= collapsedDiagnosticsWidth + 1 &&
+                    expandedDiagnosticsWidth <= self->SettingsContent().ActualWidth() + 1,
+                "diagnostics content changed the settings column width");
+        self->AppWindow().Resize({static_cast<int32_t>(360 * scale), initialSize.Height});
+        self->Root().UpdateLayout();
+        const auto actionsWidth = self->DiagnosticsActions().ActualWidth();
+        require(actionsWidth <= self->DiagnosticsExpander().ActualWidth() + 1,
+                "narrow diagnostics actions exceed the settings column");
+        for (const auto &child : self->DiagnosticsActions().Children())
+        {
+            const auto button = child.as<FrameworkElement>();
+            const auto bounds =
+                button.TransformToVisual(self->DiagnosticsActions()).TransformPoint({0, 0});
+            require(bounds.X >= -1 && bounds.X + button.ActualWidth() <= actionsWidth + 1,
+                    "a diagnostics action is clipped outside its row");
+        }
+        self->AppWindow().Resize(initialSize);
+        self->Root().UpdateLayout();
+        self->DiagnosticsExpander().IsExpanded(diagnosticsWasExpanded);
+        self->RecentLogText().Text(previousLogs);
+        self->RecentLogCard().Visibility(previousLogVisibility);
+        self->SettingsPage().SelectedItem(self->NotificationsNav());
         require(unbox_value<hstring>(ToolTipService::GetToolTip(self->StartupSwitch())) ==
                     self->Text(L"StartupDescription"),
                 "startup explanation missing from tooltip");
@@ -84,6 +155,21 @@ void MainWindow::AdvanceNavigationSmoke()
         }
         require(self->OverlayPreferencesPanel().Visibility() == Visibility::Visible,
                 "overlay configuration hidden");
+        self->Root().UpdateLayout();
+        const auto fieldLeft = self->OverlayTransparencyField()
+                                   .TransformToVisual(self->OverlayTransparencyRow())
+                                   .TransformPoint({0, 0})
+                                   .X;
+        const auto sliderLeft = self->OverlayTransparencySlider()
+                                    .TransformToVisual(self->OverlayTransparencyField())
+                                    .TransformPoint({0, 0})
+                                    .X;
+        const auto selectorLeft = self->OverlayPositionChoice()
+                                      .TransformToVisual(self->OverlayPositionRow())
+                                      .TransformPoint({0, 0})
+                                      .X;
+        require(fieldLeft >= selectorLeft - 1 && fieldLeft <= selectorLeft + 1 && sliderLeft <= 1,
+                "overlay transparency slider is not aligned with the settings column");
         require(self->OverlayPositionChoice().SelectedIndex() == 3 &&
                     self->OverlayMonitorChoice().SelectedIndex() == 1 &&
                     self->OverlayDurationChoice().SelectedIndex() == 2,
@@ -128,6 +214,8 @@ void MainWindow::AdvanceNavigationSmoke()
     }
     case 6: {
         require(self->AboutPanel().Visibility() == Visibility::Visible, "about tab");
+        require(self->AutoCheckRow().Visibility() == Visibility::Visible,
+                "update options must stay visible");
         auto original = JsonObject::Parse(self->latestState ? self->latestState.Stringify()
                                                             : L"{\"version\":1}");
         std::string packet = R"({"version":1,"packet_fixture":")";
@@ -182,9 +270,11 @@ void MainWindow::AdvanceNavigationSmoke()
             require(self->Text(L"NotificationOverlay") ==
                         (english ? L"NVIDIA-style popup" : L"NVIDIA 风格弹窗"),
                     "NVIDIA popup style localization");
-            require(self->BatteryPercentageSwitch().Header().as<TextBlock>().Text() ==
+            require(
+                self->BatteryPercentageLabel().Text() == self->Text(L"ShowBatteryPercentage") &&
+                    Automation::AutomationProperties::GetName(self->BatteryPercentageSwitch()) ==
                         self->Text(L"ShowBatteryPercentage"),
-                    "battery icon percentage switch localization");
+                "battery icon percentage switch localization");
             require(self->AboutPanel().Visibility() == Visibility::Visible,
                     "language change reset settings tab");
             require(self->Format(L"NotificationBody",
@@ -261,8 +351,7 @@ void MainWindow::AdvanceNavigationSmoke()
                 "restoring automatic did not update the existing card");
         self->ShowDeviceTypeResult(std::nullopt);
         const auto feedback = self->DeviceTypeFeedback();
-        require(feedback.Parent() == self->BatteryPage() && feedback.IsOpen() &&
-                    feedback.Severity() == InfoBarSeverity::Informational &&
+        require(feedback.IsOpen() && feedback.Severity() == InfoBarSeverity::Informational &&
                     feedback.Message() == self->Text(L"DeviceTypeUnconfirmed"),
                 "an unconfirmed change needs visible feedback outside the card list");
         self->ReceiveState(to_string(state.Stringify()));
@@ -351,5 +440,117 @@ void MainWindow::AdvanceNavigationSmoke()
         break;
     }
     return;
+}
+void MainWindow::AdvanceUpdateSmoke()
+{
+    const auto require = [](bool condition, char const *message) {
+        if (!condition)
+        {
+            std::fprintf(stderr, "Update card regression: %s\n", message);
+            std::fflush(stderr);
+            std::exit(EXIT_FAILURE);
+        }
+    };
+    const auto initialLocale = locale;
+    const auto initialSize = AppWindow().Size();
+    auto state = JsonObject::Parse(
+        LR"({"version":1,"application_version":"0.3.0","demo":true,"devices":[]})");
+    auto update = JsonObject::Parse(LR"({"managed":true,"version":"0.4.0","notes":""})");
+    const auto show = [&](hstring const &name, IJsonValue const &progress) {
+        update.Insert(L"state", JsonValue::CreateStringValue(name));
+        update.Insert(L"progress", progress);
+        state.Insert(L"updates", update);
+        ReceiveState(to_string(state.Stringify()));
+        Root().UpdateLayout();
+    };
+    NavigatePage(2);
+    for (auto const &language : {L"zh-CN", L"en-US"})
+    {
+        state.Insert(L"locale", JsonValue::CreateStringValue(language));
+        for (bool reduceMotion : {false, true})
+        {
+            state.Insert(L"reduce_motion", JsonValue::CreateBooleanValue(reduceMotion));
+            show(L"checking", JsonValue::CreateNullValue());
+            require(UpdateProgress().IsIndeterminate() == AnimationsEnabled(latestState) &&
+                        (UpdateProgress().Visibility() == Visibility::Visible) ==
+                            AnimationsEnabled(latestState) &&
+                        UpdateProgressText().Visibility() == Visibility::Collapsed,
+                    "checking must respect motion settings without inventing a percentage");
+            for (int percent : {0, 42, 100})
+            {
+                show(L"downloading", JsonValue::CreateNumberValue(percent));
+                require(UpdateCard().Visibility() == Visibility::Visible &&
+                            UpdateProgress().Visibility() == Visibility::Visible &&
+                            !UpdateProgress().IsIndeterminate() &&
+                            UpdateProgress().Value() == percent &&
+                            UpdateProgressText().Visibility() == Visibility::Visible &&
+                            UpdateProgressText().Text() == to_hstring(percent) + L"%",
+                        "known download progress must stay visible, including reduced motion");
+                require(
+                    UpdateProgress().TransformToVisual(UpdateCard()).TransformPoint({0, 0}).Y <=
+                            2 &&
+                        UpdateTitleText().TransformToVisual(UpdateCard()).TransformPoint({0, 0}).Y >
+                            UpdateProgress().ActualHeight(),
+                    "progress must sit above the card content");
+            }
+            update.Insert(L"notes",
+                          JsonValue::CreateStringValue(L"Update card layout.\n更新卡片排版。"));
+            show(L"available", JsonValue::CreateNullValue());
+            require(DownloadUpdateButton().Visibility() == Visibility::Visible &&
+                        RestartUpdateButton().Visibility() == Visibility::Collapsed &&
+                        UpdateProgress().Visibility() == Visibility::Collapsed &&
+                        UpdateProgressText().Visibility() == Visibility::Collapsed &&
+                        NotesExpander().Visibility() == Visibility::Visible &&
+                        !ReleaseNotesText().Text().empty(),
+                    "available update must offer a download and manual release notes");
+            show(L"ready", JsonValue::CreateNumberValue(100));
+            require(RestartUpdateButton().Visibility() == Visibility::Visible &&
+                        DownloadUpdateButton().Visibility() == Visibility::Collapsed &&
+                        UpdateProgress().Visibility() == Visibility::Collapsed &&
+                        UpdateProgressText().Visibility() == Visibility::Collapsed,
+                    "ready update must replace download with restart and hide progress");
+            update.Insert(L"notes", JsonValue::CreateStringValue(L""));
+            update.Insert(L"details", JsonValue::CreateStringValue(L"Mock connection failure"));
+            show(L"windows_connection_error", JsonValue::CreateNullValue());
+            require(UpdateStatusText().Text() == Text(L"UpdateWindowsConnectionError") &&
+                        DetailsExpander().Visibility() == Visibility::Visible &&
+                        NotesExpander().Visibility() == Visibility::Collapsed &&
+                        UpdateProgress().Visibility() == Visibility::Collapsed,
+                    "connection error must expose localized status and technical details");
+            update.Insert(L"details", JsonValue::CreateStringValue(L""));
+            show(L"current", JsonValue::CreateNullValue());
+            require(UpdateStatusText().Text() == Text(L"UpdateCurrent") &&
+                        DetailsExpander().Visibility() == Visibility::Collapsed,
+                    "successful check must clear stale error details");
+        }
+    }
+    const auto scale = GetDpiForWindow(hwnd) / 96.0;
+    AppWindow().Resize({static_cast<int32_t>(360 * scale), initialSize.Height});
+    show(L"downloading", JsonValue::CreateNumberValue(42));
+    require(UpdateTitleText().TextAlignment() == TextAlignment::Left &&
+                UpdateStatusText().TextAlignment() == TextAlignment::Left &&
+                ReleaseNotesText().TextAlignment() == TextAlignment::Left &&
+                UpdateDetailsText().TextAlignment() == TextAlignment::Left &&
+                NotesExpander().HorizontalContentAlignment() == HorizontalAlignment::Stretch,
+            "card text must remain left aligned");
+    require(UpdateTitleText().ActualWidth() >= UpdateTitleText().DesiredSize().Width - 1 &&
+                UpdateProgressText().TransformToVisual(UpdateCard()).TransformPoint({0, 0}).X +
+                        UpdateProgressText().ActualWidth() <=
+                    UpdateCard().ActualWidth() &&
+                UpdateStatusText().ActualHeight() >= UpdateStatusText().DesiredSize().Height - 1,
+            "narrow window clips the update title, percentage, or wrapped status");
+    AppWindow().Resize(initialSize);
+    state.Insert(L"locale", JsonValue::CreateStringValue(initialLocale));
+    state.Insert(L"reduce_motion", JsonValue::CreateBooleanValue(false));
+    update.Insert(L"notes",
+                  JsonValue::CreateStringValue(
+                      L"Update card layout and download progress.\n更新卡片排版与下载进度展示。"));
+    show(L"downloading", JsonValue::CreateNumberValue(42));
+    NotesExpander().IsExpanded(true);
+    timer.Stop();
+    std::fputs("WinUI updates passed\n", stdout);
+    std::fflush(stdout);
+    if (!keepOpen)
+        Close();
 }
 } // namespace winrt::PowerDockUI::implementation

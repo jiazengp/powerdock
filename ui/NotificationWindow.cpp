@@ -21,8 +21,8 @@ using namespace std::chrono;
 namespace
 {
 constexpr float popupWidth = 320.f, minimumHeight = 80.f;
-constexpr int enterDurationMs = 280, enterStaggerMs = 110;
-constexpr int exitDurationMs = 180, exitStaggerMs = 80;
+constexpr int enterDurationMs = 200, enterStaggerMs = 40;
+constexpr int exitDurationMs = 140, exitStaggerMs = 20;
 
 RECT NotificationWorkArea(MONITORINFO const &monitor)
 {
@@ -260,7 +260,7 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments)
     Grid::SetColumn(text, 1);
     TextBlock heading;
     heading.Text(title);
-    heading.FontSize(15);
+    heading.FontSize(14);
     heading.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
     heading.MaxLines(2);
     heading.TextTrimming(TextTrimming::CharacterEllipsis);
@@ -269,7 +269,7 @@ Window NotificationWindow::Show(std::vector<std::wstring> const &arguments)
     text.Children().Append(heading);
     TextBlock detail;
     detail.Text(body);
-    detail.FontSize(13);
+    detail.FontSize(14);
     detail.Foreground(foregroundBrush);
     detail.TextWrapping(TextWrapping::Wrap);
     detail.MaxLines(4);

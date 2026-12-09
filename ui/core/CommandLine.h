@@ -48,6 +48,7 @@ struct CommandLine
     bool smokeNavigation{false};
     bool smokeCharging{false};
     bool smokeCompact{false};
+    bool smokeUpdates{false};
     Theme theme{Theme::Default};
 
     // Reads GetCommandLineW(). Unknown flags are ignored so newer hosts can pass

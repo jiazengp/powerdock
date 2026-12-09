@@ -188,7 +188,7 @@ void MainWindow::AdvanceChargingSmoke()
         snapshot(L"Charging", 40);
         require(glyph().Visibility() == Visibility::Visible && hintRow().Opacity() == 1,
                 "charging entry");
-        require(hint().Text() == L"正在充电中 40%", "Chinese charging label");
+        require(hint().Text() == L"正在充电 · 40%", "Chinese charging label");
         require(glyph().Data() && glyph().Fill() && glyph().Margin().Top > 0,
                 "filled vector size/baseline alignment missing");
         require(numberRow().Translation().y ==

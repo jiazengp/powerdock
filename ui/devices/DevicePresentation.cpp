@@ -8,12 +8,37 @@
 #include <cstring>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
+#include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
 using namespace Windows::Data::Json;
 namespace winrt::PowerDockUI::implementation
 {
+void MainWindow::SetCardTransitions(FrameworkElement const &card, bool entering)
+{
+    using namespace Microsoft::UI::Xaml::Media::Animation;
+    const auto current = card.Transitions();
+    if (!AnimationsEnabled(latestState))
+    {
+        if (current && current.Size())
+            card.Transitions(nullptr);
+        return;
+    }
+    if (!entering && current && current.Size() == 1 &&
+        current.GetAt(0).try_as<RepositionThemeTransition>())
+        return;
+    TransitionCollection transitions;
+    transitions.Append(RepositionThemeTransition{});
+    if (entering)
+    {
+        EntranceThemeTransition entrance;
+        entrance.IsStaggeringEnabled(false);
+        transitions.Append(entrance);
+    }
+    card.Transitions(transitions);
+}
+
 bool MainWindow::ReceiveStatePacket(ULONG_PTR tag, std::string_view bytes)
 {
     constexpr size_t packetBytes = 32768;
@@ -80,6 +105,7 @@ void MainWindow::ReceiveState(std::string_view bytes)
             flag = false;
         }
     } scope{updating};
+    const bool firstSnapshot = !latestState;
     latestState = data;
     compactExpanded = data.GetNamedBoolean(L"compact_expanded", compactExpanded);
     const auto incomingLocale = data.GetNamedString(L"locale", locale);
@@ -111,10 +137,17 @@ void MainWindow::ReceiveState(std::string_view bytes)
     }
     auto cardTemplate =
         Root().Resources().Lookup(box_value(L"DeviceCardTemplate")).as<DataTemplate>();
+    for (const auto &item : DeviceRows().Children())
+        SetCardTransitions(item.as<FrameworkElement>(), false);
     SyncRows(
         DeviceRows().Children(), visibleDevices,
         [](JsonObject const &device) { return device.GetNamedString(L"id"); },
-        [&](JsonObject const &) { return cardTemplate.LoadContent().as<FrameworkElement>(); },
+        [&](JsonObject const &) {
+            auto card = cardTemplate.LoadContent().as<FrameworkElement>();
+            SetCardTransitions(card,
+                               !firstSnapshot && !localeChanged && hasActivated && !settingsPage);
+            return card;
+        },
         [&](FrameworkElement const &card, JsonObject const &device) {
             UpdateDeviceCard(card, device);
         });

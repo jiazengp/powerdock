@@ -161,8 +161,7 @@ void MainWindow::ShowTrayFlyout()
                       inspectablePreview ? (style | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW
                                          : (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
     flyout.AppWindow().IsShownInSwitchers(inspectablePreview);
-    const auto corner = DWMWCP_ROUND;
-    DwmSetWindowAttribute(flyoutHwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+    ApplyWindowCorner(flyoutHwnd);
     flyout.Activated([weak = get_weak()](auto const &sender, WindowActivatedEventArgs const &e) {
         if (auto self = weak.get();
             self && self->trayFlyoutWindow == sender &&
@@ -256,7 +255,6 @@ void MainWindow::RefreshTrayFlyout()
         }
         if (motion->second.animation)
             motion->second.animation.as<Microsoft::UI::Xaml::Media::Animation::Storyboard>().Stop();
-        StopCompactMetadataMotion(motion->second);
         motion = compactMotions.erase(motion);
     }
     auto rowTemplate =
@@ -293,7 +291,7 @@ void MainWindow::UpdateCompactHeader(JsonArray const &devices, uint32_t availabl
         .as<FontIcon>()
         .Glyph(compactExpanded ? L"\uE70D" : L"\uE70E");
     auto empty = trayFlyoutContent.FindName(L"CompactEmptyState").as<TextBlock>();
-    SetCompactText(empty, Text(L"NoDevices"));
+    SetCompactText(empty, Text(L"NoDevices") + L"\n" + Text(L"CompactEmptyHint"));
     empty.Visibility(devices.Size() == 0 ? Visibility::Visible : Visibility::Collapsed);
     Automation::AutomationProperties::SetName(trayFlyoutDevices, Text(L"Overview"));
     SetCompactText(trayFlyoutContent.FindName(L"CompactSummary").as<TextBlock>(),
@@ -316,16 +314,6 @@ void MainWindow::BindCompactRow(FrameworkElement const &row, hstring const &id)
             parent = Media::VisualTreeHelper::GetParent(parent);
         }
     });
-    const auto updateMetadata = [weak = get_weak(), target = make_weak(row)](auto const &,
-                                                                             auto const &) {
-        if (const auto self = weak.get())
-            if (const auto current = target.get())
-                self->UpdateCompactMetadataMotion(current);
-    };
-    row.FindName(L"CompactDeviceMetadata").as<FrameworkElement>().SizeChanged(updateMetadata);
-    row.FindName(L"CompactMetadataViewport").as<FrameworkElement>().SizeChanged(updateMetadata);
-    row.FindName(L"CompactMetadataViewport").as<FrameworkElement>().Loaded(updateMetadata);
-    row.Unloaded(updateMetadata);
     row.FindName(L"CompactRefreshDevice")
         .as<Button>()
         .Click([weak = get_weak(), id](auto const &, auto const &) {

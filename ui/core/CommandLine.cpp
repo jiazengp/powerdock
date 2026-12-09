@@ -23,6 +23,8 @@ CommandLine CommandLine::Parse()
             parsed.smokeCharging = true;
         else if (option == L"--smoke-compact")
             parsed.smokeCompact = true;
+        else if (option == L"--smoke-updates")
+            parsed.smokeUpdates = true;
         else if (option == L"--smoke-navigation")
             parsed.smokeNavigation = true;
         else if (option == L"--smoke-test")

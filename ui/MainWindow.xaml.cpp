@@ -44,6 +44,7 @@ MainWindow::MainWindow()
         previewTheme = ElementTheme::Dark;
     if (!host)
         preview = true;
+    smokeUpdates = preview && commandLine.smokeUpdates;
     Window window = *this;
     window.as<IWindowNative>()->get_WindowHandle(&hwnd);
     AppWindow().TitleBar().PreferredTheme(
@@ -75,6 +76,15 @@ MainWindow::MainWindow()
     locale = (GetUserDefaultUILanguage() & 0x3ff) == 4 ? L"zh-CN" : L"en-US";
     resourceContext.QualifierValues().Insert(L"Language", locale);
     ApplyLabels();
+    // Keep the named pages alive and reuse them through native content transitions.
+    const auto battery = BatteryPage();
+    const auto general = GeneralPanel();
+    while (PageLayout().Children().Size() > 1)
+        PageLayout().Children().RemoveAt(PageLayout().Children().Size() - 1);
+    while (SettingsContent().Children().Size() > 1)
+        SettingsContent().Children().RemoveAt(SettingsContent().Children().Size() - 1);
+    PageHost().Content(battery);
+    SettingsBodyHost().Content(general);
     SettingsPage().SelectedItem(GeneralNav());
     Root().SizeChanged([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get(); self && !self->closed)
@@ -105,8 +115,6 @@ MainWindow::MainWindow()
         std::filesystem::path{modulePath.data()}.parent_path() / L"Assets" / L"PowerDock.ico";
     AppWindow().SetTitleBarIcon(iconPath.wstring());
     AppWindow().SetTaskbarIcon(iconPath.wstring());
-    int corner = DWMWCP_ROUND;
-    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
     Root().ActualThemeChanged([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get())
         {
@@ -200,6 +208,11 @@ MainWindow::MainWindow()
     timer.Tick([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get(); self && !self->closed)
         {
+            if (self->smokeUpdates)
+            {
+                self->AdvanceUpdateSmoke();
+                return;
+            }
             if (self->smokeCompact)
             {
                 self->AdvanceCompactSmoke();

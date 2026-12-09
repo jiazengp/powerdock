@@ -104,7 +104,6 @@ void MainWindow::StopCompactMotion()
     {
         if (motion.animation)
             motion.animation.as<Storyboard>().Stop();
-        StopCompactMetadataMotion(motion);
     }
     compactMotions.clear();
 }
@@ -134,10 +133,11 @@ void MainWindow::UpdateCompactInteraction(FrameworkElement const &row, JsonObjec
     const auto details = CompactMetadata(device);
     if (metadata.Text() != details)
     {
-        if (const auto motion = compactMotions.find(std::wstring{id});
-            motion != compactMotions.end())
-            StopCompactMetadataMotion(motion->second);
         metadata.Text(details);
+        row.FindName(L"CompactMetadataViewport")
+            .as<ScrollViewer>()
+            .ChangeView(box_value(0.0).as<Windows::Foundation::IReference<double>>(), nullptr,
+                        nullptr, true);
     }
     ToolTipService::SetToolTip(metadata, box_value(details));
     Automation::AutomationProperties::SetName(
@@ -159,7 +159,6 @@ void MainWindow::UpdateCompactInteraction(FrameworkElement const &row, JsonObjec
             bar.Height(active ? std::numeric_limits<double>::quiet_NaN() : 0);
             bar.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         }
-        UpdateCompactMetadataMotion(row);
         return;
     }
     bar.Tag(box_value(active));
@@ -178,7 +177,6 @@ void MainWindow::UpdateCompactInteraction(FrameworkElement const &row, JsonObjec
         bar.Height(active ? std::numeric_limits<double>::quiet_NaN() : 0);
         bar.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         bar.Opacity(active ? 1 : 0);
-        UpdateCompactMetadataMotion(row);
         return;
     }
     bar.Height(from);
@@ -210,70 +208,6 @@ void MainWindow::UpdateCompactInteraction(FrameworkElement const &row, JsonObjec
     });
     motion.animation = storyboard;
     storyboard.Begin();
-    UpdateCompactMetadataMotion(row);
-}
-
-void MainWindow::StopCompactMetadataMotion(CompactMotion &motion)
-{
-    if (motion.metadataTarget)
-    {
-        if (motion.metadataAnimation)
-            motion.metadataTarget.StopAnimation(
-                motion.metadataAnimation
-                    .as<Microsoft::UI::Composition::ICompositionAnimationBase>());
-        motion.metadataTarget.Translation({0, 0, 0});
-    }
-    motion.metadataAnimation = nullptr;
-    motion.metadataTarget = nullptr;
-    motion.metadataOverflow.reset();
-}
-
-void MainWindow::UpdateCompactMetadataMotion(FrameworkElement const &row)
-{
-    if (!trayFlyoutContent)
-        return;
-    const auto id = unbox_value<hstring>(row.Tag());
-    auto found = compactMotions.find(std::wstring{id});
-    const auto viewport = row.FindName(L"CompactMetadataViewport").as<ScrollViewer>();
-    const auto label = row.FindName(L"CompactDeviceMetadata").as<TextBlock>();
-    const auto overflow = std::max(0., label.ActualWidth() - viewport.ActualWidth());
-    if (compactActiveDevice != id ||
-        row.FindName(L"CompactActionBar").as<UIElement>().Visibility() != Visibility::Visible ||
-        !label.IsLoaded() || !CompactAnimationsEnabled() || viewport.ActualWidth() <= 0 ||
-        overflow <= 1)
-    {
-        if (found != compactMotions.end())
-            StopCompactMetadataMotion(found->second);
-        return;
-    }
-    auto &motion = compactMotions[std::wstring{id}];
-    if (motion.metadataAnimation && motion.metadataOverflow &&
-        std::abs(*motion.metadataOverflow - overflow) < 1)
-        return;
-    StopCompactMetadataMotion(motion);
-    viewport.ChangeView(box_value(0.0).as<Windows::Foundation::IReference<double>>(), nullptr,
-                        nullptr, true);
-    const auto compositor =
-        Microsoft::UI::Xaml::Hosting::ElementCompositionPreview::GetElementVisual(row).Compositor();
-    const auto travel = std::max(1.5, overflow / 28.);
-    constexpr double pause = 1.2;
-    const auto duration = 2 * (travel + pause);
-    const auto linear = compositor.CreateLinearEasingFunction();
-    const auto animation = compositor.CreateVector3KeyFrameAnimation();
-    animation.Target(L"Translation");
-    animation.Duration(std::chrono::milliseconds(static_cast<int64_t>(duration * 1000)));
-    animation.IterationBehavior(Microsoft::UI::Composition::AnimationIterationBehavior::Forever);
-    animation.InsertKeyFrame(0, {0, 0, 0});
-    animation.InsertKeyFrame(static_cast<float>(pause / duration), {0, 0, 0}, linear);
-    animation.InsertKeyFrame(static_cast<float>((pause + travel) / duration),
-                             {-static_cast<float>(overflow), 0, 0}, linear);
-    animation.InsertKeyFrame(static_cast<float>((2 * pause + travel) / duration),
-                             {-static_cast<float>(overflow), 0, 0}, linear);
-    animation.InsertKeyFrame(1, {0, 0, 0}, linear);
-    motion.metadataTarget = label;
-    motion.metadataAnimation = animation;
-    motion.metadataOverflow = overflow;
-    label.StartAnimation(animation);
 }
 
 void MainWindow::UpdateCompactFocus()
