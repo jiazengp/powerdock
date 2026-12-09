@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn compact_expanded_defaults_to_false_and_persists_both_states() {
+    let mut config: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert!(!config.compact_expanded);
+    let scratch = std::env::temp_dir().join(format!(
+        "PowerDock-compact-expanded-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    for expanded in [true, false] {
+        config.compact_expanded = expanded;
+        save_to(&config, &scratch).unwrap();
+        let (loaded, warning) = load_from(&scratch, &scratch.join("absent"));
+        assert!(warning.is_none());
+        assert_eq!(loaded.compact_expanded, expanded);
+    }
+    let directory = scratch.canonicalize().unwrap();
+    assert!(directory.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn ignored_devices_round_trip_merge_only_confirmed_aliases_and_validate_limits() {
+    let mut settings: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert!(settings.ignored_devices.is_empty());
+    settings
+        .ignored_devices
+        .insert("endpoint".into(), "Mouse".into());
+    settings.merge_device_aliases("physical-device", &["endpoint".into()]);
+    let loaded: Settings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(
+        loaded.ignored_devices,
+        BTreeMap::from([("physical-device".into(), "Mouse".into())])
+    );
+    assert!(loaded.valid());
+    settings
+        .ignored_devices
+        .insert("session-temporary".into(), "Other mouse".into());
+    assert!(!settings.valid());
+}
+
+#[test]
 fn local_profiles_atomically_persist_and_failed_save_keeps_previous_binding() {
     use crate::adapters::local_hid::tests::{binding, unknown};
     let scratch = std::env::temp_dir().join(format!(

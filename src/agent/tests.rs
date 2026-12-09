@@ -288,6 +288,32 @@ fn general_preferences_are_typed_and_strict() {
     );
 }
 #[test]
+fn compact_expanded_cli_and_ipc_accept_both_states() {
+    for expanded in [true, false] {
+        assert!(
+            Cli::try_parse_from([
+                "agent",
+                "settings",
+                "general",
+                "--compact-expanded",
+                if expanded { "true" } else { "false" },
+            ])
+            .is_ok()
+        );
+        let operation: Operation =
+            serde_json::from_value(json!({"operation":"general_set","compact_expanded":expanded}))
+                .unwrap();
+        assert!(
+            matches!(operation, Operation::GeneralSet { patch } if patch.compact_expanded == Some(expanded))
+        );
+        let patch: GeneralPatch =
+            serde_json::from_value(serde_json::json!({"compact_expanded":expanded})).unwrap();
+        assert!(patch.validate().is_ok());
+        assert!(!patch.empty());
+    }
+}
+
+#[test]
 fn popup_transparency_cli_and_ipc_share_bounds() {
     for value in ["0", "20", "50", "100"] {
         assert!(

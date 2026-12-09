@@ -2,6 +2,30 @@
 use super::*;
 
 impl App {
+    pub(super) fn tray_anchor(&self) -> RECT {
+        let identifier = NOTIFYICONIDENTIFIER {
+            cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+            hWnd: self.host,
+            uID: 1,
+            guidItem: self.guid,
+        };
+        let mut anchor = RECT::default();
+        // SAFETY: the shell only reads our identifier and writes the owned RECT/POINT buffers.
+        unsafe {
+            if Shell_NotifyIconGetRect(&identifier, &mut anchor) < 0 {
+                let mut point = POINT::default();
+                GetCursorPos(&mut point);
+                anchor = RECT {
+                    left: point.x,
+                    top: point.y,
+                    right: point.x.saturating_add(1),
+                    bottom: point.y.saturating_add(1),
+                };
+            }
+        }
+        anchor
+    }
+
     pub(super) fn tray_device_icon(&self, now: u64) -> icon::DeviceIcon {
         // A rescan clears the selected reading before it replaces the device list.
         let Some((reading, _)) = &self.last else {

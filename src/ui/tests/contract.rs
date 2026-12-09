@@ -273,20 +273,39 @@ impl ReadPatterns {
 
 fn ui_sources() -> Vec<std::path::PathBuf> {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
-    let mut sources = std::fs::read_dir(&directory)
-        .expect("ui directory is readable")
-        .map(|entry| entry.expect("ui entry is readable").path())
-        .filter(|path| {
+    let mut pending = vec![directory];
+    let mut sources = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(directory).expect("ui directory is readable") {
+            let entry = entry.expect("ui entry is readable");
+            let path = entry.path();
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("");
-            path.extension().is_some_and(|extension| extension == "cpp")
-                && !name.ends_with("Smoke.cpp")
+            if entry
+                .file_type()
+                .expect("ui entry type is readable")
+                .is_dir()
+            {
+                if !matches!(
+                    name,
+                    "packages" | "obj" | "x64" | "Generated Files" | "smoke"
+                ) {
+                    pending.push(path);
+                }
+            } else if matches!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some("cpp" | "h")
+            ) && !name.ends_with("Smoke.cpp")
                 && !name.ends_with(".g.cpp")
+                && !name.ends_with(".g.h")
                 && name != "pch.cpp"
-        })
-        .collect::<Vec<_>>();
+            {
+                sources.push(path);
+            }
+        }
+    }
     sources.sort();
     assert!(
         !sources.is_empty(),
@@ -296,10 +315,35 @@ fn ui_sources() -> Vec<std::path::PathBuf> {
 }
 
 #[test]
+fn frontend_contract_includes_nested_sources_and_shared_headers() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let sources = ui_sources();
+    for relative in [
+        "core/DeviceState.h",
+        "devices/DeviceIgnore.cpp",
+        "settings/SettingsPages.cpp",
+        "shell/TrayFlyout.cpp",
+    ] {
+        assert!(
+            sources.contains(&directory.join(relative)),
+            "missing {relative}"
+        );
+    }
+    assert!(
+        sources
+            .iter()
+            .all(|source| !source.starts_with(directory.join("smoke")))
+    );
+}
+
+#[test]
 fn frontend_json_reads_match_the_host_paths_and_types() {
     let app = super::app();
     let mut snapshot = app.state_snapshot(true);
     snapshot["recent_logs"] = crate::diagnostics::tests_support::recent_contract_records();
+    snapshot["ignored_devices"] = serde_json::json!([
+        {"id": "ignored-fixture", "name": "Ignored fixture"}
+    ]);
     let schema = Schema::from_value(&snapshot);
     let patterns = ReadPatterns::new();
 

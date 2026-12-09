@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "DeviceState.h"
 #include "MainWindow.xaml.h"
 #include <set>
 #include <cstdio>
@@ -18,9 +19,7 @@ void MainWindow::RefreshChargingPresentation()
         return;
     const auto now = std::chrono::steady_clock::now();
     const auto devices = latestState.GetNamedArray(L"devices", JsonArray{});
-    BOOL systemAnimations = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &systemAnimations, 0);
-    const bool animate = systemAnimations && !latestState.GetNamedBoolean(L"reduce_motion", false);
+    const bool animate = AnimationsEnabled(latestState);
     std::set<std::wstring> live;
     chargingFeedbackActive = false;
     for (uint32_t index = 0; index < devices.Size() && index < DeviceRows().Children().Size();

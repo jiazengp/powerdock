@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "FrostedBackdrop.h"
 #include <cmath>
 #include <utility>
 
@@ -17,7 +18,12 @@ void MainWindow::ActivateInitial()
     if (!menuOnly)
         Activate();
     else if (!host)
-        ShowTrayMenu();
+    {
+        if (compactOnly)
+            ShowTrayFlyout();
+        else
+            ShowTrayMenu();
+    }
 }
 
 void MainWindow::CloseTrayMenu()
@@ -29,6 +35,18 @@ void MainWindow::CloseTrayMenu()
         DispatcherQueue().TryEnqueue([menu] { menu.Close(); });
 }
 
+void MainWindow::CloseUnusedTrayOwner()
+{
+    // Let the closing window finish dispatching before destroying the hidden
+    // owner. A real full window or another tray surface keeps the process alive.
+    DispatcherQueue().TryEnqueue([weak = get_weak()] {
+        if (auto current = weak.get(); current && current->menuOnly && !current->closed &&
+                                       !current->smokeCompact && !current->keepOpen &&
+                                       !current->trayMenuWindow && !current->trayFlyoutWindow)
+            current->Close();
+    });
+}
+
 void MainWindow::OpenFromTray(int page)
 {
     menuOnly = false;
@@ -37,12 +55,14 @@ void MainWindow::OpenFromTray(int page)
     ShowWindow(hwnd, SW_SHOWNORMAL);
     SetForegroundWindow(hwnd);
     CloseTrayMenu();
+    CloseTrayFlyout();
 }
 
 void MainWindow::ShowTrayMenu()
 {
     if (closed)
         return;
+    CloseTrayFlyout();
     if (trayMenuWindow)
     {
         trayMenuWindow.Activate();
@@ -54,15 +74,18 @@ void MainWindow::ShowTrayMenu()
     menuWindow.Title(Text(L"AppName"));
     auto presenter = OverlappedPresenter::CreateForContextMenu();
     presenter.SetBorderAndTitleBar(false, false);
+    presenter.IsAlwaysOnTop(true);
     menuWindow.AppWindow().SetPresenter(presenter);
     menuWindow.AppWindow().IsShownInSwitchers(false);
-    menuWindow.SystemBackdrop(Media::DesktopAcrylicBackdrop{});
+    menuWindow.SystemBackdrop(CreateWindowAcrylicBackdrop());
 
+    constexpr float menuMinWidth = 180;
+    constexpr float menuMaxWidth = 280;
     MenuFlyoutPresenter menu;
     menu.RequestedTheme(Root().ActualTheme());
     menu.Language(locale);
-    menu.MinWidth(220);
-    menu.MaxWidth(360);
+    menu.MinWidth(menuMinWidth);
+    menu.MaxWidth(menuMaxWidth);
     auto append = [&](hstring const &key, hstring const &glyph, int page) {
         MenuFlyoutItem item;
         item.Text(Text(key));
@@ -111,10 +134,10 @@ void MainWindow::ShowTrayMenu()
 
     // Measure the real native menu (including Windows text scaling), then fit it
     // to the taskbar monitor work area, including left/right or auto-hide taskbars.
-    menu.Measure({360, 1000});
+    menu.Measure({menuMaxWidth, 1000});
     auto desired = menu.DesiredSize();
     const auto scale = GetDpiForWindow(menuHwnd) / 96.0;
-    LONG width = static_cast<LONG>(std::ceil(std::max(220.0f, desired.Width) * scale));
+    LONG width = static_cast<LONG>(std::ceil(std::max(menuMinWidth, desired.Width) * scale));
     LONG height = static_cast<LONG>(std::ceil(desired.Height * scale));
     POINT cursor{};
     GetCursorPos(&cursor);
@@ -135,11 +158,7 @@ void MainWindow::ShowTrayMenu()
             if (self->trayMenuWindow == sender)
                 self->trayMenuWindow = nullptr;
             // Finish this window's event dispatch before closing the hidden owner.
-            self->DispatcherQueue().TryEnqueue([weak] {
-                if (auto current = weak.get();
-                    current && current->menuOnly && !current->closed && !current->trayMenuWindow)
-                    current->Close();
-            });
+            self->CloseUnusedTrayOwner();
         }
     });
     menuWindow.Activated([weak = get_weak()](auto const &, WindowActivatedEventArgs const &e) {

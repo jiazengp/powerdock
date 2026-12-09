@@ -8,6 +8,7 @@ const STATE_SINGLE: usize = 1;
 const STATE_START: usize = 5;
 const STATE_MORE: usize = 6;
 const STATE_END: usize = 7;
+const TRAY_ANCHOR: usize = 9;
 
 impl App {
     pub(super) fn valid_ui(&self, window: HWND) -> bool {
@@ -49,7 +50,7 @@ impl App {
         unsafe {
             // Tray activation is a user action. Delegate foreground permission only
             // to our own UI process; never relax the global foreground-lock policy.
-            if page != 2 || self.child.is_none() {
+            if page < 2 || self.child.is_none() {
                 SetForegroundWindow(self.host);
             }
             self.page = page;
@@ -60,8 +61,8 @@ impl App {
                     if let Some(child) = &self.child {
                         AllowSetForegroundWindow(child.id());
                     }
-                    PostMessageW(self.ui, WM_UI_PAGE, usize::from(page), 0);
-                    if page != 2 {
+                    self.send_ui_page(page);
+                    if page < 2 {
                         SetForegroundWindow(self.ui);
                     }
                 }
@@ -75,28 +76,12 @@ impl App {
                     .join("ui/PowerDockUI.exe");
                 if !exe.is_file() {
                     return Err(
-                        "未找到 WinUI 界面组件，请使用完整便携包，或先执行 scripts/build-ui.ps1。"
+                        "未找到 WinUI 界面组件，请使用完整便携包，或先执行 scripts/build/build-ui.ps1。"
                             .to_owned(),
                     );
                 }
                 let mut command = ProcessCommand::new(&exe);
-                let identifier = NOTIFYICONIDENTIFIER {
-                    cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
-                    hWnd: self.host,
-                    uID: 1,
-                    guidItem: self.guid,
-                };
-                let mut anchor: RECT = zeroed();
-                if Shell_NotifyIconGetRect(&identifier, &mut anchor) < 0 {
-                    let mut point = zeroed();
-                    GetCursorPos(&mut point);
-                    anchor = RECT {
-                        left: point.x,
-                        top: point.y,
-                        right: point.x + 1,
-                        bottom: point.y + 1,
-                    };
-                }
+                let anchor = self.tray_anchor();
                 command.args([
                     "--host",
                     &(self.host as usize).to_string(),
@@ -106,6 +91,7 @@ impl App {
                     match page {
                         0 => "battery",
                         2 => "tray",
+                        3 => "compact",
                         _ => "settings",
                     },
                 ]);
@@ -146,6 +132,19 @@ impl App {
                     error_box(&error);
                 }
             }
+        }
+    }
+    pub(super) fn send_ui_page(&self, page: u8) {
+        // Refresh the icon location on every activation, including a reused UI process.
+        let anchor = self.tray_anchor();
+        let bytes: Vec<_> = [anchor.left, anchor.top, anchor.right, anchor.bottom]
+            .into_iter()
+            .flat_map(i32::to_le_bytes)
+            .collect();
+        self.send_state_packet(TRAY_ANCHOR, &bytes, 200);
+        // SAFETY: callers validated that ui is the window belonging to our current child.
+        unsafe {
+            PostMessageW(self.ui, WM_UI_PAGE, usize::from(page), 0);
         }
     }
     pub(super) fn close_ui(&mut self) {

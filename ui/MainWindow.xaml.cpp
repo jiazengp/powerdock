@@ -2,11 +2,7 @@
 #include "CommandLine.h"
 #include "Diagnostics.h"
 #include "MainWindow.xaml.h"
-#include <cerrno>
-#include <cwchar>
 #include <cstdio>
-#include <memory>
-#include <limits>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
 #if __has_include("MainWindow.g.cpp")
@@ -26,74 +22,26 @@ constexpr UINT RegisterUi = WM_APP + 7, UnregisterUi = WM_APP + 8, OpenPage = WM
 MainWindow::MainWindow()
 {
     InitializeComponent();
-    int count = 0;
-    ElementTheme previewTheme = ElementTheme::Default;
-    const std::unique_ptr<wchar_t *, decltype(&LocalFree)> argumentOwner{
-        CommandLineToArgvW(GetCommandLineW(), &count), LocalFree};
-    const auto arguments = argumentOwner.get();
-    for (int index = 1; arguments && index < count; ++index)
-    {
-        std::wstring_view option(arguments[index]);
-        if (option == L"--frame-probe")
-            frameProbe = true;
-        else if (option == L"--smoke-charging")
-            smokeCharging = true;
-        else if (option == L"--smoke-navigation")
-            smokeNavigation = true;
-        else if (option == L"--smoke-test")
-            smokeTest = true;
-        else if (option == L"--preview")
-            preview = true;
-        else if (option == L"--keep-open")
-            keepOpen = true;
-        else if (option == L"--host" && index + 1 < count)
-        {
-            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++index], value))
-                // NOLINTNEXTLINE(performance-no-int-to-ptr): Win32 passes handles as integers.
-                host = reinterpret_cast<HWND>(static_cast<uintptr_t>(value));
-        }
-        else if (option == L"--parent" && index + 1 < count)
-        {
-            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++index], value) &&
-                                              value <= std::numeric_limits<DWORD>::max())
-                parentPid = static_cast<DWORD>(value);
-        }
-        else if (option == L"--page" && index + 1 < count)
-        {
-            const std::wstring_view page(arguments[++index]);
-            settingsPage = page == L"settings";
-            menuOnly = page == L"tray";
-        }
-        else if (option == L"--anchor" && index + 4 < count)
-        {
-            std::array<LONG, 4> values{};
-            bool valid = true;
-            for (int offset = 0; offset < 4; ++offset)
-            {
-                wchar_t *end = nullptr;
-                const auto text = arguments[index + 1 + offset];
-                errno = 0;
-                const long value = std::wcstol(text, &end, 10);
-                if (errno == ERANGE || end == text || !end || *end != L'\0')
-                    valid = false;
-                values[offset] = value;
-            }
-            index += 4;
-            if (valid && values[2] > values[0] && values[3] > values[1])
-            {
-                anchor = RECT{values[0], values[1], values[2], values[3]};
-                hasAnchor = true;
-            }
-        }
-        else if (option == L"--theme" && index + 1 < count)
-        {
-            std::wstring_view theme(arguments[++index]);
-            if (theme == L"light")
-                previewTheme = ElementTheme::Light;
-            else if (theme == L"dark")
-                previewTheme = ElementTheme::Dark;
-        }
-    }
+    const auto commandLine = CommandLine::Parse();
+    host = commandLine.host;
+    parentPid = commandLine.parentPid;
+    anchor = commandLine.anchor;
+    hasAnchor = commandLine.hasAnchor;
+    preview = commandLine.preview;
+    keepOpen = commandLine.keepOpen;
+    settingsPage = commandLine.settingsPage;
+    compactOnly = commandLine.compactOnly;
+    menuOnly = commandLine.menuOnly || compactOnly;
+    frameProbe = commandLine.frameProbe;
+    smokeTest = commandLine.smokeTest;
+    smokeNavigation = commandLine.smokeNavigation;
+    smokeCharging = commandLine.smokeCharging;
+    smokeCompact = commandLine.smokeCompact;
+    auto previewTheme = ElementTheme::Default;
+    if (commandLine.theme == CommandLine::Theme::Light)
+        previewTheme = ElementTheme::Light;
+    else if (commandLine.theme == CommandLine::Theme::Dark)
+        previewTheme = ElementTheme::Dark;
     if (!host)
         preview = true;
     Window window = *this;
@@ -139,7 +87,9 @@ MainWindow::MainWindow()
         if (auto self = weak.get())
             self->DispatcherQueue().TryEnqueue([weak] {
                 if (auto current = weak.get(); current && !current->closed)
+                {
                     current->ApplyFrameTheme();
+                }
             });
     });
     DeviceRows().SizeChanged([weak = get_weak()](auto const &, auto const &) {
@@ -148,6 +98,7 @@ MainWindow::MainWindow()
     });
     const auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW);
+    // Fixed Win32 buffer; truncation is reported by the API contract.
     std::array<wchar_t, 32768> modulePath{};
     GetModuleFileNameW(nullptr, modulePath.data(), static_cast<DWORD>(modulePath.size()));
     const auto iconPath =
@@ -158,7 +109,10 @@ MainWindow::MainWindow()
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
     Root().ActualThemeChanged([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get())
+        {
             self->ApplyFrameTheme();
+            self->RefreshTrayFlyout();
+        }
     });
     frameReady = true;
     ApplyFrameTheme();
@@ -246,6 +200,11 @@ MainWindow::MainWindow()
     timer.Tick([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get(); self && !self->closed)
         {
+            if (self->smokeCompact)
+            {
+                self->AdvanceCompactSmoke();
+                return;
+            }
             if (self->smokeCharging)
             {
                 self->AdvanceChargingSmoke();
@@ -351,6 +310,8 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
     {
         if (wp == 2)
             self->ShowTrayMenu();
+        else if (wp == 3)
+            self->ShowTrayFlyout();
         else
             self->OpenFromTray(wp == 0 ? 0 : 1);
         return 0;

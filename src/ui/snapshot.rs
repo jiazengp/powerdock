@@ -1,9 +1,16 @@
 //! Read-only projection of tracked observations and discovery metadata.
 use super::*;
 
+fn windows_cache_has_unknown_reading(device: &Tracked, now: u64) -> bool {
+    device.source == Source::Windows
+        && !device
+            .last_known(now)
+            .is_some_and(|reading| !matches!(reading.value, battery::Value::Unknown))
+}
+
 impl App {
     pub(super) fn settings_snapshot(&self) -> serde_json::Value {
-        serde_json::json!({"threshold":self.config.threshold,"interval_secs":self.config.interval_secs,"startup":startup_enabled(),"sort_by":self.config.sort_by,"sort_order":self.config.sort_order,"device_thresholds":self.config.device_thresholds,"language":self.config.language,"theme":self.config.theme,"reduce_motion":self.config.reduce_motion,"show_battery_percentage":self.config.show_battery_percentage,"updates":self.config.updates,"notifications":self.config.notifications,"providers":self.config.providers})
+        serde_json::json!({"threshold":self.config.threshold,"interval_secs":self.config.interval_secs,"startup":startup_enabled(),"sort_by":self.config.sort_by,"sort_order":self.config.sort_order,"device_thresholds":self.config.device_thresholds,"language":self.config.language,"theme":self.config.theme,"reduce_motion":self.config.reduce_motion,"show_battery_percentage":self.config.show_battery_percentage,"compact_expanded":self.config.compact_expanded,"updates":self.config.updates,"notifications":self.config.notifications,"providers":self.config.providers})
     }
     pub(super) fn reminder_state(&self, id: &str, device: Option<&Tracked>) -> serde_json::Value {
         let configured = self.config.device_thresholds.get(id).copied();
@@ -47,6 +54,7 @@ impl App {
                 .map(|(id, _)| id.clone())
                 .unwrap_or_else(|| candidate.id.clone());
         }
+        catalog.retain(|candidate| !self.is_ignored_device(&candidate.id));
         catalog.sort_by_key(|c| (c.scheduling != "active", c.id.clone()));
         let mut seen = std::collections::HashSet::new();
         catalog.retain(|c| seen.insert(c.id.clone()));
@@ -76,12 +84,16 @@ impl App {
             .and_then(|(r, _)| r.percent());
         let now = settings::now();
         let devices = self.device_snapshot(include_inactive, now);
+
         serde_json::json!({
             "version": 1,
             "device_name": self.device_name(),
             "kind": self.kind(),
             "selected": self.selected,
             "devices": devices,
+            "ignored_devices": self.config.ignored_devices.iter().map(|(id, name)| {
+                serde_json::json!({"id":id,"name":name})
+            }).collect::<Vec<_>>(),
             "read_budget": {"active_limit":battery::MAX_DEVICES,"max_parallel":crate::monitor::MAX_PARALLEL_QUERIES,
                 "discovered":catalog.len(),"budget_deferred":catalog.iter().filter(|c|c.scheduling == "budget_deferred").count()},
             "number": self.number(),
@@ -94,6 +106,7 @@ impl App {
             "application_version":env!("CARGO_PKG_VERSION"),"locale":self.config.language.locale(),
             "language":self.config.language,"theme":self.config.theme,"reduce_motion":self.config.reduce_motion,
             "show_battery_percentage":self.config.show_battery_percentage,
+            "compact_expanded":self.config.compact_expanded,
             "update_preferences":self.config.updates,"updates":self.updates.status,
             "notification_preferences":self.config.notifications,"notification_deferred":self.notice_queue.deferred_count(),
             "threshold": self.config.threshold,
@@ -116,7 +129,11 @@ impl App {
     ) -> Vec<serde_json::Value> {
         battery::ordered(&self.devices, self.config.sort_by, self.config.sort_order, now, |device| self.display_kind(device))
             .into_iter()
-            .filter(|d| include_inactive || d.visible(now))
+            .filter(|d| {
+                !self.is_ignored_device(&d.id)
+                    && (include_inactive
+                        || (d.visible(now) && !windows_cache_has_unknown_reading(d, now)))
+            })
             .map(|d| {
                 let available = d.reading(now).and_then(Reading::percent).is_some();
                 let percent = d.last_known(now).and_then(Reading::percent);

@@ -2,6 +2,7 @@
 mod commands;
 mod device_types;
 mod host;
+mod ignored_devices;
 mod notifications;
 #[cfg(test)]
 #[path = "ui/tests.rs"]
@@ -269,6 +270,7 @@ impl App {
             self.devices = snapshot
                 .devices
                 .into_iter()
+                .filter(|sample| !self.is_ignored_device(&sample.id))
                 .map(|sample| {
                     let old = previous.iter().find(|d| d.id == sample.id);
                     Tracked::update(sample, old)

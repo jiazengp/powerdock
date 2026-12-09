@@ -1,4 +1,6 @@
 #include "pch.h"
+#include "DeviceState.h"
+#include "HostProtocol.h"
 #include "MainWindow.xaml.h"
 #include <winrt/Microsoft.UI.Xaml.Hosting.h>
 #include <winrt/Microsoft.UI.Composition.h>
@@ -403,6 +405,7 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
                                                                      : Visibility::Collapsed);
     auto update = data.GetNamedObject(L"updates", JsonObject{});
     auto state = update.GetNamedString(L"state", preview ? L"demo" : L"idle");
+
     hstring key = L"UpdateIdle";
     for (auto const &[value, label] : std::initializer_list<std::pair<hstring, hstring>>{
              {L"checking", L"UpdateChecking"},
@@ -442,20 +445,20 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     UpdateBuildLink().Visibility(state == L"legacy" ? Visibility::Visible : Visibility::Collapsed);
     auto progress = update.GetNamedValue(L"progress", JsonValue::CreateNullValue());
     const bool known = progress.ValueType() == JsonValueType::Number;
-    BOOL systemAnimations = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &systemAnimations, 0);
-    UpdateProgress().Visibility(busy && !reduceMotion && systemAnimations ? Visibility::Visible
-                                                                          : Visibility::Collapsed);
-    if (busy && known && (reduceMotion || !systemAnimations))
+    const bool animations = AnimationsEnabled(latestState);
+    UpdateProgress().Visibility(busy && animations ? Visibility::Visible : Visibility::Collapsed);
+
+    if (busy && known && !animations)
         UpdateStatusText().Text(UpdateStatusText().Text() + L" · " +
                                 to_hstring(static_cast<int>(progress.GetNumber())) + L"%");
-    UpdateProgress().IsIndeterminate(busy && !known && !reduceMotion && systemAnimations);
+    UpdateProgress().IsIndeterminate(busy && !known && animations);
     if (known)
         UpdateProgress().Value(progress.GetNumber());
     Automation::AutomationProperties::SetName(UpdateProgress(), Text(L"Updates"));
     auto notes = update.GetNamedString(L"notes", L"");
     ReleaseNotesText().Text(notes);
     NotesExpander().Visibility(notes.empty() ? Visibility::Collapsed : Visibility::Visible);
+
     auto details = update.GetNamedString(L"details", L"");
     UpdateDetailsText().Text(details);
     DetailsExpander().Visibility(details.empty() ? Visibility::Collapsed : Visibility::Visible);
@@ -464,10 +467,10 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
                                 !details.empty();
     UpdateCard().Visibility(showUpdateCard ? Visibility::Visible : Visibility::Collapsed);
 }
-void MainWindow::PatchPreference(hstring const &name, IJsonValue const &value)
+bool MainWindow::PatchPreference(hstring const &name, IJsonValue const &value)
 {
     if (updating || preview || !ParentAlive())
-        return;
+        return false;
     JsonObject trace;
     trace.Insert(L"preference", JsonValue::CreateStringValue(name));
     trace.Insert(L"value", value);
@@ -476,10 +479,13 @@ void MainWindow::PatchPreference(hstring const &name, IJsonValue const &value)
     operation.Insert(L"operation", JsonValue::CreateStringValue(L"general_set"));
     operation.Insert(name, value);
     auto bytes = to_string(operation.Stringify());
-    COPYDATASTRUCT packet{4, static_cast<DWORD>(bytes.size()), bytes.data()};
+    COPYDATASTRUCT packet{HostProtocol::PreferencePatch, static_cast<DWORD>(bytes.size()),
+                          bytes.data()};
     DWORD_PTR result = 0;
-    SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
-                        reinterpret_cast<LPARAM>(&packet), SMTO_ABORTIFHUNG, 200, &result);
+    return SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
+                               reinterpret_cast<LPARAM>(&packet), SMTO_ABORTIFHUNG, 200,
+                               &result) != 0 &&
+           result == 1;
 }
 void MainWindow::OverlayTransparencyChanged(
     IInspectable const &, Controls::Primitives::RangeBaseValueChangedEventArgs const &)
@@ -634,10 +640,7 @@ void MainWindow::StopPageMotion()
 void MainWindow::AnimatePage(FrameworkElement const &page, float direction)
 {
     StopPageMotion();
-    BOOL animations = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
-    if (updating || !hasActivated || !page.XamlRoot() || !animations ||
-        (latestState && latestState.GetNamedBoolean(L"reduce_motion", false)))
+    if (updating || !hasActivated || !page.XamlRoot() || !AnimationsEnabled(latestState))
         return;
     using Hosting::ElementCompositionPreview;
     auto compositor = ElementCompositionPreview::GetElementVisual(page).Compositor();

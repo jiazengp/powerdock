@@ -121,7 +121,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     let first_registration = app.ui != ui;
                     app.ui = ui;
                     if first_registration {
-                        PostMessageW(ui, WM_UI_PAGE, usize::from(app.page), 0);
+                        app.send_ui_page(app.page);
                     }
                     app.publish_state();
                 }
@@ -170,6 +170,32 @@ pub(super) unsafe extern "system" fn wndproc(
                     return 0;
                 }
                 let data = &*(lparam as *const COPYDATASTRUCT);
+                if data.dwData == ignored_devices::SET_IGNORED_TAG
+                    && data.cbData > 0
+                    && data.cbData <= 256
+                    && !data.lpData.is_null()
+                {
+                    let bytes =
+                        std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize);
+                    let Ok(request) = serde_json::from_slice(bytes) else {
+                        return 0;
+                    };
+                    let result = match app.configure_ignored_device(request, settings::save) {
+                        Ok(()) => {
+                            if let Err(error) = app.update_tray(false) {
+                                settings::log_error(&error);
+                            }
+                            1
+                        }
+                        Err(device_types::DeviceKindError::Unavailable) => 0,
+                        Err(device_types::DeviceKindError::Save(error)) => {
+                            settings::log_error(&error);
+                            2
+                        }
+                    };
+                    app.publish_state();
+                    return result;
+                }
                 if data.dwData == device_types::SET_DEVICE_KIND_TAG
                     && data.cbData > 0
                     && data.cbData <= 256
@@ -251,7 +277,7 @@ pub(super) unsafe extern "system" fn wndproc(
             WM_TRAY => {
                 let event = (lparam as u32) & 0xFFFF;
                 if event == WM_LBUTTONUP || event == NIN_SELECT || event == (NIN_SELECT | 1) {
-                    app.open_ui(0);
+                    app.open_ui(3);
                 } else if event == WM_CONTEXTMENU || event == WM_RBUTTONUP {
                     app.open_ui(2);
                 }

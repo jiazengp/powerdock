@@ -7,6 +7,74 @@ fn app() -> App {
     app
 }
 
+#[test]
+fn ignored_device_is_persistent_exact_identity_and_failed_save_keeps_it_visible() {
+    let mut current = app();
+    let first = sample(
+        "ignore-a",
+        1,
+        Evidence::Strong("physical-a".into()),
+        Kind::Mouse,
+        10,
+    );
+    let second = sample(
+        "ignore-b",
+        2,
+        Evidence::Strong("physical-b".into()),
+        Kind::Mouse,
+        40,
+    );
+    let _active = observe(&mut current, vec![first.clone(), second.clone()]);
+    let id = current
+        .devices
+        .iter()
+        .find(|device| {
+            device
+                .last
+                .as_ref()
+                .and_then(|(reading, _)| reading.percent())
+                == Some(10)
+        })
+        .unwrap()
+        .id
+        .clone();
+    let token = state(&current, &id)["token"].as_str().unwrap().to_owned();
+    let request = || {
+        serde_json::from_value(serde_json::json!({"id":id,"token":token,"ignored":true})).unwrap()
+    };
+    assert!(
+        current
+            .configure_ignored_device(request(), |_| Err("disk full".into()))
+            .is_err()
+    );
+    assert_eq!(current.devices.len(), 2);
+    assert!(current.config.ignored_devices.is_empty());
+    current
+        .configure_ignored_device(request(), |_| Ok(()))
+        .unwrap();
+    assert_eq!(current.devices.len(), 1);
+    assert_ne!(current.selected.as_ref(), Some(&id));
+    assert!(current.config.ignored_devices.contains_key(&id));
+    let mut restarted = app();
+    restarted.config =
+        serde_json::from_slice(&serde_json::to_vec(&current.config).unwrap()).unwrap();
+    let _restarted = observe(&mut restarted, vec![first, second]);
+    let visible = restarted.device_snapshot(false, settings::now());
+    assert_eq!(
+        visible.len(),
+        1,
+        "same-name peer must remain visible after restart"
+    );
+    assert_ne!(visible[0]["id"].as_str(), Some(id.as_str()));
+    restarted
+        .configure_ignored_device(
+            serde_json::from_value(serde_json::json!({"id":id,"ignored":false})).unwrap(),
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(restarted.device_snapshot(false, settings::now()).len(), 2);
+}
+
 fn sample(id: &str, worker: u64, proof: Evidence, kind: Kind, percent: u8) -> battery::Sample {
     battery::Sample {
         id: id.into(),

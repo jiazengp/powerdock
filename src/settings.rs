@@ -158,12 +158,15 @@ pub struct Settings {
     pub device_thresholds: BTreeMap<String, u8>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub device_kind_overrides: BTreeMap<String, Kind>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ignored_devices: BTreeMap<String, String>,
     pub sort_by: SortBy,
     pub sort_order: SortOrder,
     pub language: crate::i18n::Language,
     pub theme: Theme,
     pub reduce_motion: bool,
     pub show_battery_percentage: bool,
+    pub compact_expanded: bool,
     pub updates: UpdatePreferences,
     pub notifications: NotificationPreferences,
     pub providers: ProviderPreferences,
@@ -178,12 +181,14 @@ impl Default for Settings {
             device_alerts: BTreeMap::new(),
             device_thresholds: BTreeMap::new(),
             device_kind_overrides: BTreeMap::new(),
+            ignored_devices: BTreeMap::new(),
             sort_by: SortBy::Battery,
             sort_order: SortOrder::Asc,
             language: crate::i18n::Language::System,
             theme: Theme::System,
             reduce_motion: false,
             show_battery_percentage: false,
+            compact_expanded: false,
             updates: UpdatePreferences::default(),
             notifications: NotificationPreferences::default(),
             providers: ProviderPreferences::default(),
@@ -199,6 +204,14 @@ impl Settings {
             && self.device_alerts.len() <= 32
             && self.device_thresholds.len() <= 32
             && self.device_kind_overrides.len() <= 32
+            && self.ignored_devices.len() <= 32
+            && self.ignored_devices.iter().all(|(id, name)| {
+                device_id_valid(id)
+                    && !id.starts_with("session-")
+                    && !name.is_empty()
+                    && name.chars().count() <= 96
+                    && !name.chars().any(char::is_control)
+            })
             && self
                 .device_kind_overrides
                 .keys()
@@ -280,6 +293,9 @@ impl Settings {
         let mut kind_conflict = false;
         let has_canonical_kind = self.device_kind_overrides.contains_key(canonical);
         for alias in aliases.iter().filter(|id| id.as_str() != canonical) {
+            if let Some(name) = self.ignored_devices.remove(alias) {
+                self.ignored_devices.entry(canonical.into()).or_insert(name);
+            }
             if let Some(old) = self.device_thresholds.remove(alias) {
                 let value = self
                     .device_thresholds

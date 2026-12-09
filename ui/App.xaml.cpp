@@ -1,6 +1,7 @@
 // Window/application lifecycle adapted from Microsoft's MIT-licensed WindowsAppSDK sample.
 #include "pch.h"
 #include "App.xaml.h"
+#include "CommandLine.h"
 #include "MainWindow.xaml.h"
 #include "Diagnostics.h"
 #include <cstdio>
@@ -22,15 +23,15 @@ App::App()
 }
 void App::OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const &)
 {
-    int count = 0;
-    const std::unique_ptr<wchar_t *, decltype(&LocalFree)> argumentOwner{
-        CommandLineToArgvW(GetCommandLineW(), &count), LocalFree};
-    const auto argv = argumentOwner.get();
-    std::vector<std::wstring> arguments;
-    for (int i = 0; argv && i < count; ++i)
-        arguments.emplace_back(argv[i]);
-    if (std::find(arguments.begin(), arguments.end(), L"--notification") != arguments.end())
+    if (CommandLine::Parse().notification)
     {
+        int count = 0;
+        const std::unique_ptr<wchar_t *, decltype(&LocalFree)> argumentOwner{
+            CommandLineToArgvW(GetCommandLineW(), &count), LocalFree};
+        const auto argv = argumentOwner.get();
+        std::vector<std::wstring> arguments;
+        for (int i = 0; argv && i < count; ++i)
+            arguments.emplace_back(argv[i]);
         notification = std::make_shared<NotificationWindow>();
         window = notification->Show(arguments);
         return;

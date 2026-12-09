@@ -124,7 +124,9 @@ pub fn reconcile(
         for id in samples.iter().map(|s| &s.id).collect::<BTreeSet<_>>() {
             let aliases = next.aliases(id);
             if aliases.iter().any(|a| {
-                config.device_thresholds.contains_key(a) || config.device_alerts.contains_key(a)
+                config.device_thresholds.contains_key(a)
+                    || config.device_alerts.contains_key(a)
+                    || config.ignored_devices.contains_key(a)
             }) {
                 result.blocked.insert(id.clone());
             }

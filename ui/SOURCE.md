@@ -1,22 +1,63 @@
-# Native frontend source
+# 原生前端来源与结构
 
-The WinUI application/project lifecycle is adapted from the MIT-licensed Microsoft WindowsAppSDK-Samples self-contained unpackaged C++ sample, pinned to f1be017f26a0feae4c8dc805748eab0a1f7b4fc6:
+WinUI 应用/工程生命周期改编自 MIT 许可的 Microsoft WindowsAppSDK-Samples 自包含、非打包 C++ 示例，固定在提交
+`f1be017f26a0feae4c8dc805748eab0a1f7b4fc6`：
+
 https://github.com/microsoft/WindowsAppSDK-Samples/tree/f1be017f26a0feae4c8dc805748eab0a1f7b4fc6/Samples/SelfContainedDeployment/cpp/cpp-winui-unpackaged
 
-Its original license is retained in UPSTREAM-LICENSE.txt. Windows App SDK redistribution remains subject to its package terms; build-ui.ps1 copies supplied notices into licenses/. Exact package versions are locked in packages.lock.json.
+原始许可保留在 `UPSTREAM-LICENSE.txt`。Windows App SDK 的再分发受其包条款约束；构建时会把随包声明复制到 `licenses/`。具体包版本锁定在 `packages.lock.json`。
 
-The frontend uses Windows App SDK WinUI 2.6.5, C++/WinRT 2.0.240405.15, Visual Studio 2026 x64 tools and Windows SDK 26100. The win10-x64 NuGet RID is a tooling identifier; the application targets Windows 11 build 26100 or newer. The split WinUI package avoids unused AI, ML, Widgets and Search components. No WebView or .NET application runtime is needed.
+## 依赖
 
-v0.3 uses the public TitleBar control, extended content, native minimize/maximize/restore/close, native back, a compact left NavigationView, public AppWindow theme APIs and Mica. The resizable presenter keeps the system frame; DWM border color is suppressed outside high contrast. The previous unconditional WM_NCCALCSIZE workaround, WS_DLGFRAME stripping and manual caption/resize rectangles have been removed. MenuFlyout is a real themed WinUI control and is placed below icon buttons. No private uxtheme ordinal or InputSiteWindowClass patch is used.
+- Windows App SDK WinUI 2.6.5
+- C++/WinRT 2.0.240405.15
+- Visual Studio 2026 x64 工具
+- Windows SDK 26100
 
-Local MRT resource contexts provide immediate system/Chinese/English switching from the shared JSON catalog. Controls use ThemeResource brushes and native focus/keyboard roles. UI preview accepts --theme light/dark without changing Windows settings. The real host supports a persisted system/light/dark preference.
+`win10-x64` 是 NuGet 的工具标识，不是目标系统版本。应用目标为 Windows 11 build 26100 或更新版本。拆分包避免带入未使用的 AI、ML、Widgets 和 Search 组件；不需要 WebView 或 .NET 应用运行时。
 
-The frontend starts on demand and exits on close; minimizing keeps its native taskbar window. Rust monitoring continues independently. --keep-open selects a wider inspection layout while retaining real host state and parent-process checks. --preview is an isolated simulated UI and rejects real mutations.
+## 源码分组
 
-Official guidance: https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/title-bar
+参考 [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery/tree/main/WinUIGallery) 将启动入口与页面、共享辅助代码分开的做法，按本项目职责分组：
 
+| 位置 | 职责 |
+| --- | --- |
+| 根目录 | 应用入口、XAML 窗口、背景材质、预编译头和工程配置 |
+| `core/` | 命令行解析、IPC 标记、设备显示值、行同步和诊断辅助 |
+| `devices/` | 设备卡片、充电显示、共用菜单和忽略/恢复操作 |
+| `shell/` | 托盘菜单、紧凑面板、窗口布局和通知图标 |
+| `settings/` | 设置页面、偏好更新和页面切换 |
+| `smoke/` | 页面导航与紧凑面板冒烟场景 |
 
-The title bar displays no application title text; the window retains its accessible app name for task switching. The fixed compact left sidebar contains Devices and Settings. Settings contains General, Notifications and About tabs. There is no pane-toggle, About or Quit action in the sidebar. Refresh/sort remain beside the device heading. Native caption buttons supply Snap Layout and system accessibility behavior.
+窗口入口和生成类保持在根目录；同一功能的代码放在一起。紧凑面板和完整窗口复用 `devices/` 与 `core/` 的逻辑，业务状态和持久化仍由 Rust 后台负责。
 
+## 当前界面
 
-The 48-DIP compact navigation rail spans the entire window height. The 48-DIP native caption occupies the content area to its right, with Tall native caption buttons. Content spacing follows the actual TitleBar height. NavigationView content uses a transparent layer instead of an opaque gray fill; its extra content border is removed.
+- 使用公开的 `TitleBar`、扩展内容、原生窗口按钮和 Mica。
+- 设置页使用顶部 `NavigationView`，包含常规、提醒和关于；标题栏左侧可返回设备总览。
+- 设备页顶部保留刷新、排序和设置按钮；`MenuFlyout` 使用真实 WinUI 控件。
+- 不使用私有 uxtheme、InputSiteWindowClass 补丁或全局 Hook。
+
+## 语言与主题
+
+- 本地 MRT 资源上下文支持在系统、简体中文和 English 之间即时切换。
+- 文案来自共享的 `locales/*.json`，由 `scripts/build/generate-resources.ps1` 生成 `.resw`。
+- 控件使用 `ThemeResource` 和高对比度画刷，保留原生焦点和键盘语义。
+- `--preview --theme light|dark` 只影响预览；正式后台保存系统、浅色或深色偏好。
+
+## 进程生命周期
+
+- 界面按需启动，关闭后进程退出；最小化保留原生任务栏窗口。
+- Rust 后台独立监测，不依赖界面存活。
+- `--keep-open` 使用更宽的检查布局，但仍保留真实后台状态和父进程校验。
+- `--preview` 是隔离的模拟界面，拒绝真实设置写入。
+
+## 紧凑面板
+
+- 左键托盘打开独立的 WinUI 次级窗口，使用 DesktopAcrylicController 的 Thin 材质。
+- 默认显示 5 台设备，可展开；展开状态与完整窗口共享设置。
+
+## 官方参考
+
+- [Title bar customization](https://learn.microsoft.com/en-us/windows/apps/develop/title-bar)
+- [Windows App SDK](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/)

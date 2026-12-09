@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Diagnostics.h"
+#include "HostProtocol.h"
 #include "MainWindow.xaml.h"
 #include <cstdio>
 #include <iterator>
@@ -13,8 +14,6 @@ namespace winrt::PowerDockUI::implementation
 {
 namespace
 {
-constexpr ULONG_PTR SetDeviceTypeTag = 8;
-
 struct DeviceTypeOption
 {
     std::wstring_view kind;
@@ -53,7 +52,8 @@ void MainWindow::RefreshDevice(hstring const &id)
     if (preview || !ParentAlive())
         return;
     auto bytes = to_string(id);
-    COPYDATASTRUCT data{2, static_cast<DWORD>(bytes.size()), bytes.data()};
+    COPYDATASTRUCT data{HostProtocol::RefreshDevice, static_cast<DWORD>(bytes.size()),
+                        bytes.data()};
     DWORD_PTR result = 0;
     SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
                         reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 200, &result);
@@ -99,7 +99,8 @@ void MainWindow::SetDeviceReminder(hstring const &id, int threshold)
     operation.Insert(L"threshold", threshold < 0 ? JsonValue::CreateNullValue()
                                                  : JsonValue::CreateNumberValue(threshold));
     auto bytes = to_string(operation.Stringify());
-    COPYDATASTRUCT data{3, static_cast<DWORD>(bytes.size()), bytes.data()};
+    COPYDATASTRUCT data{HostProtocol::DeviceReminder, static_cast<DWORD>(bytes.size()),
+                        bytes.data()};
     DWORD_PTR result = 0;
     // Permit synchronous state replies while the host saves and acknowledges this change.
     SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
@@ -136,7 +137,7 @@ MenuFlyoutSubItem MainWindow::CreateReminderMenu(hstring const &id)
     menu.Items().Append(note);
     return menu;
 }
-void MainWindow::UpdateReminderMenu(FrameworkElement const &card, JsonObject const &device,
+void MainWindow::UpdateReminderMenu(MenuFlyout const &flyout, JsonObject const &device,
                                     int globalThreshold)
 {
     const auto reminder = device.GetNamedObject(L"reminder", JsonObject{});
@@ -146,7 +147,6 @@ void MainWindow::UpdateReminderMenu(FrameworkElement const &card, JsonObject con
     const int effective =
         static_cast<int>(reminder.GetNamedNumber(L"effective_threshold", globalThreshold));
     const auto note = reminder.GetNamedString(L"note", L"");
-    const auto flyout = card.FindName(L"CardMore").as<Button>().Flyout().as<MenuFlyout>();
     for (auto const &item : flyout.Items())
     {
         auto menu = item.try_as<MenuFlyoutSubItem>();
@@ -190,7 +190,7 @@ void MainWindow::SetDeviceType(hstring const &id, hstring const &token, hstring 
     operation.Insert(L"token", JsonValue::CreateStringValue(token));
     operation.Insert(L"choice", JsonValue::CreateStringValue(kind));
     auto bytes = to_string(operation.Stringify());
-    COPYDATASTRUCT data{SetDeviceTypeTag, static_cast<DWORD>(bytes.size()), bytes.data()};
+    COPYDATASTRUCT data{HostProtocol::DeviceKind, static_cast<DWORD>(bytes.size()), bytes.data()};
     DWORD_PTR result = 0;
     // Permit the host to send the authoritative state while handling this request.
     const auto sent =
@@ -229,8 +229,7 @@ void MainWindow::ShowDeviceTypeResult(std::optional<DWORD_PTR> result)
     feedback.IsOpen(true);
 }
 
-MenuFlyoutSubItem MainWindow::CreateDeviceTypeMenu(hstring const &id, MenuFlyout const &flyout,
-                                                   Button const &more)
+MenuFlyoutSubItem MainWindow::CreateDeviceTypeMenu(hstring const &id, Button const &more)
 {
     MenuFlyoutSubItem menu;
     menu.Name(L"DeviceTypeMenu");
@@ -273,23 +272,11 @@ MenuFlyoutSubItem MainWindow::CreateDeviceTypeMenu(hstring const &id, MenuFlyout
     scope.IsEnabled(false);
     scope.Visibility(Visibility::Collapsed);
     menu.Items().Append(scope);
-    flyout.Opening([weak = get_weak(), weakMenu = make_weak(menu)](auto const &, auto const &) {
-        if (auto self = weak.get())
-        {
-            if (auto menu = weakMenu.get())
-            {
-                if (auto device = menu.Tag().try_as<JsonObject>())
-                    self->UpdateDeviceTypeMenu(menu, device, true);
-            }
-        }
-    });
     return menu;
 }
 
-void MainWindow::UpdateDeviceTypeMenu(MenuFlyoutSubItem const &menu, JsonObject const &device,
-                                      bool opening)
+void MainWindow::UpdateDeviceTypeMenu(MenuFlyoutSubItem const &menu, JsonObject const &device)
 {
-    menu.Tag(device);
     const auto settings = device.GetNamedObject(L"kind_settings", JsonObject{});
     const auto token = settings.GetNamedString(L"token", L"");
     const auto selected = settings.GetNamedString(L"choice", L"auto");
@@ -306,8 +293,7 @@ void MainWindow::UpdateDeviceTypeMenu(MenuFlyoutSubItem const &menu, JsonObject 
         {
             const auto kind = unbox_value<hstring>(choice.Tag());
             choice.IsChecked(selected == kind);
-            if (opening)
-                choice.CommandParameter(box_value(token));
+            choice.CommandParameter(box_value(token));
             if (kind == L"auto")
             {
                 const auto detectedLabel = Text(detected == L"other" ? L"DeviceTypeUnrecognized"

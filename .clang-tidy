@@ -1,4 +1,4 @@
-# Static analysis for the native WinUI frontend. Enforced by scripts/check-cpp.ps1.
+# Static analysis for the native WinUI frontend. Enforced by scripts/build/check-cpp.ps1.
 #
 # C++/WinRT cannot adopt whole check families verbatim. Each exclusion below
 # removes noise from generated WinRT headers or from the mandated Microsoft
@@ -38,4 +38,4 @@ Checks: >
 WarningsAsErrors: '*'
 # Headers outside ui/ (the Windows SDK and NuGet C++/WinRT projection) are
 # third-party code and must not fail the repository gate.
-HeaderFilterRegex: '[\\/][Uu][Ii][\\/][^\\/]+\.([Hh]|[Cc][Pp][Pp])$'
+HeaderFilterRegex: '[\\/][Uu][Ii][\\/]((core|devices|shell|settings|smoke)[\\/])?[^\\/]+\.([Hh]|[Cc][Pp][Pp])$'

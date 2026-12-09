@@ -4,6 +4,17 @@ use super::*;
 mod contract;
 
 #[test]
+fn compact_expanded_snapshots_keep_the_preference_without_devices() {
+    let mut app = app();
+    app.devices.clear();
+    for expanded in [false, true] {
+        app.config.compact_expanded = expanded;
+        assert_eq!(app.state_snapshot(false)["compact_expanded"], expanded);
+        assert_eq!(app.settings_snapshot()["compact_expanded"], expanded);
+    }
+}
+
+#[test]
 fn failed_local_profile_persistence_leaves_effective_policy_and_settings_unchanged() {
     use crate::adapters::local_hid::tests::{binding, unknown};
     let mut app = app();
@@ -21,6 +32,62 @@ fn failed_local_profile_persistence_leaves_effective_policy_and_settings_unchang
     assert_eq!(serde_json::to_value(&app.config).unwrap(), previous);
     assert_eq!(app.controls.generation(), generation);
     assert_eq!(app.controls.policy(), app.config.providers);
+}
+
+#[test]
+fn unknown_system_cache_is_hidden_from_shared_ui_snapshot_but_retained_for_diagnostics() {
+    let mut app = app();
+    app.devices.truncate(1);
+    app.devices[0].source = Source::Windows;
+    app.devices[0].last.as_mut().unwrap().0.value = battery::Value::Unknown;
+
+    let visible = app.state_snapshot(false);
+    assert!(visible["devices"].as_array().unwrap().is_empty());
+    let diagnostic = app.state_snapshot(true);
+    assert_eq!(diagnostic["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(diagnostic["devices"][0]["battery"]["value_kind"], "unknown");
+    assert_eq!(
+        app.devices.len(),
+        1,
+        "display filtering must not forget the device"
+    );
+}
+
+#[test]
+fn useful_cached_values_and_unknown_live_devices_remain_visible() {
+    let mut app = app();
+    app.devices.truncate(1);
+    app.devices[0].source = Source::Windows;
+    assert_eq!(
+        app.state_snapshot(false)["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    app.devices[0].last.as_mut().unwrap().0.value = battery::Value::Ordinal {
+        level: battery::Level::Low,
+    };
+    let low = app.state_snapshot(false);
+    assert_eq!(low["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(low["devices"][0]["battery"]["level"], "low");
+
+    app.devices[0].last.as_mut().unwrap().0.value = battery::Value::Unknown;
+    app.devices[0].source = Source::HidStandard;
+    assert_eq!(
+        app.state_snapshot(false)["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    app.devices[0].source = Source::Windows;
+    app.devices[0].last.as_mut().unwrap().0.value = battery::Value::NoBattery;
+    let absent = app.state_snapshot(false);
+    assert_eq!(absent["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(absent["devices"][0]["battery"]["presence"], "absent");
 }
 
 #[test]

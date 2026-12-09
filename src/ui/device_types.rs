@@ -110,7 +110,8 @@ impl App {
                 || serde_json::json!("auto"),
                 |kind| serde_json::json!(kind)
             ),
-            "connection_only": connection.is_some_and(|c| !c.can_save || c.temporary.is_some())
+            "connection_only": connection.is_some_and(|c| !c.can_save || c.temporary.is_some()),
+            "persistent": connection.is_some_and(|c| c.can_save)
         })
     }
 
@@ -121,29 +122,21 @@ impl App {
         }
     }
 
-    pub(super) fn configure_device_kind(
-        &mut self,
-        request: SetDeviceKind,
-        save: impl FnOnce(&Settings) -> Result<(), String>,
-    ) -> Result<(), DeviceKindError> {
-        let SetDeviceKind { id, token, choice } = request;
-        let token = token
-            .parse::<u64>()
-            .map_err(|_| DeviceKindError::Unavailable)?;
+    pub(super) fn validate_device_identity(&self, id: &str, token: &str) -> Option<bool> {
+        let token = token.parse::<u64>().ok()?;
         if self.demo
             || !self
                 .devices
                 .iter()
                 .any(|device| device.id == id && device.visible(settings::now()))
         {
-            return Err(DeviceKindError::Unavailable);
+            return None;
         }
         let connection = self
             .device_types
             .live
-            .get_mut(&id)
-            .filter(|connection| connection.token == token)
-            .ok_or(DeviceKindError::Unavailable)?;
+            .get(id)
+            .filter(|connection| connection.token == token)?;
         if !self.controls.is_current_connection(
             &self.latest,
             &self.generation,
@@ -151,8 +144,24 @@ impl App {
             connection.epoch,
             self.device_types.identity_version,
         ) {
-            return Err(DeviceKindError::Unavailable);
+            return None;
         }
+        Some(connection.can_save)
+    }
+
+    pub(super) fn configure_device_kind(
+        &mut self,
+        request: SetDeviceKind,
+        save: impl FnOnce(&Settings) -> Result<(), String>,
+    ) -> Result<(), DeviceKindError> {
+        let SetDeviceKind { id, token, choice } = request;
+        self.validate_device_identity(&id, &token)
+            .ok_or(DeviceKindError::Unavailable)?;
+        let connection = self
+            .device_types
+            .live
+            .get_mut(&id)
+            .ok_or(DeviceKindError::Unavailable)?;
         let choice = if choice == "auto" {
             None
         } else {
