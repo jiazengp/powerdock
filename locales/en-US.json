@@ -4,6 +4,8 @@
   "Overview": "Devices",
   "ExpandDevices": "Show all devices",
   "CollapseDevices": "Collapse device list",
+  "UseCompactFlyout": "Use compact tray flyout",
+  "UseCompactFlyoutDescription": "Left-click the tray icon to open the compact flyout. Turn this off to open the full window. Right-click still opens the tray menu.",
   "IgnoreDevice": "Ignore this device",
   "IgnoreDeviceTitle": "Ignore %{name}?",
   "IgnoreDeviceDescription": "PowerDock will hide this device and stop its battery notifications, including after restart. Restore it from Settings > General > Ignored devices.",

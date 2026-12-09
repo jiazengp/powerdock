@@ -4,11 +4,14 @@ use super::*;
 mod contract;
 
 #[test]
-fn compact_expanded_snapshots_keep_the_preference_without_devices() {
+fn compact_snapshots_keep_independent_preferences_without_devices() {
     let mut app = app();
     app.devices.clear();
-    for expanded in [false, true] {
+    for (enabled, expanded) in [(true, false), (false, true), (true, true), (false, false)] {
+        app.config.compact_enabled = enabled;
         app.config.compact_expanded = expanded;
+        assert_eq!(app.state_snapshot(false)["compact_enabled"], enabled);
+        assert_eq!(app.settings_snapshot()["compact_enabled"], enabled);
         assert_eq!(app.state_snapshot(false)["compact_expanded"], expanded);
         assert_eq!(app.settings_snapshot()["compact_expanded"], expanded);
     }

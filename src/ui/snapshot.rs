@@ -10,7 +10,7 @@ fn windows_cache_has_unknown_reading(device: &Tracked, now: u64) -> bool {
 
 impl App {
     pub(super) fn settings_snapshot(&self) -> serde_json::Value {
-        serde_json::json!({"threshold":self.config.threshold,"interval_secs":self.config.interval_secs,"startup":startup_enabled(),"sort_by":self.config.sort_by,"sort_order":self.config.sort_order,"device_thresholds":self.config.device_thresholds,"language":self.config.language,"theme":self.config.theme,"reduce_motion":self.config.reduce_motion,"show_battery_percentage":self.config.show_battery_percentage,"compact_expanded":self.config.compact_expanded,"updates":self.config.updates,"notifications":self.config.notifications,"providers":self.config.providers})
+        serde_json::json!({"threshold":self.config.threshold,"interval_secs":self.config.interval_secs,"startup":startup_enabled(),"sort_by":self.config.sort_by,"sort_order":self.config.sort_order,"device_thresholds":self.config.device_thresholds,"language":self.config.language,"theme":self.config.theme,"reduce_motion":self.config.reduce_motion,"show_battery_percentage":self.config.show_battery_percentage,"compact_enabled":self.config.compact_enabled,"compact_expanded":self.config.compact_expanded,"updates":self.config.updates,"notifications":self.config.notifications,"providers":self.config.providers})
     }
     pub(super) fn reminder_state(&self, id: &str, device: Option<&Tracked>) -> serde_json::Value {
         let configured = self.config.device_thresholds.get(id).copied();
@@ -107,6 +107,7 @@ impl App {
             "language":self.config.language,"theme":self.config.theme,"reduce_motion":self.config.reduce_motion,
             "show_battery_percentage":self.config.show_battery_percentage,
             "compact_expanded":self.config.compact_expanded,
+            "compact_enabled":self.config.compact_enabled,
             "update_preferences":self.config.updates,"updates":self.updates.status,
             "notification_preferences":self.config.notifications,"notification_deferred":self.notice_queue.deferred_count(),
             "threshold": self.config.threshold,

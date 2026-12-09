@@ -1,8 +1,9 @@
 use super::*;
 
 #[test]
-fn compact_expanded_defaults_to_false_and_persists_both_states() {
+fn compact_preferences_default_and_persist_independently() {
     let mut config: Settings = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert!(config.compact_enabled);
     assert!(!config.compact_expanded);
     let scratch = std::env::temp_dir().join(format!(
         "PowerDock-compact-expanded-{}-{}",
@@ -12,11 +13,13 @@ fn compact_expanded_defaults_to_false_and_persists_both_states() {
             .unwrap()
             .as_nanos()
     ));
-    for expanded in [true, false] {
+    for (enabled, expanded) in [(true, false), (false, true), (true, true), (false, false)] {
+        config.compact_enabled = enabled;
         config.compact_expanded = expanded;
         save_to(&config, &scratch).unwrap();
         let (loaded, warning) = load_from(&scratch, &scratch.join("absent"));
         assert!(warning.is_none());
+        assert_eq!(loaded.compact_enabled, enabled);
         assert_eq!(loaded.compact_expanded, expanded);
     }
     let directory = scratch.canonicalize().unwrap();

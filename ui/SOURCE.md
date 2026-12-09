@@ -56,6 +56,7 @@ https://github.com/microsoft/WindowsAppSDK-Samples/tree/f1be017f26a0feae4c8dc805
 
 - 左键托盘打开独立的 WinUI 次级窗口，使用 DesktopAcrylicController 的 Thin 材质。
 - 默认显示 5 台设备，可展开；展开状态与完整窗口共享设置。
+- “设置 → 常规 → 使用紧凑托盘面板”默认开启；关闭后左键托盘打开完整窗口，右键菜单不变。
 
 ## 官方参考
 

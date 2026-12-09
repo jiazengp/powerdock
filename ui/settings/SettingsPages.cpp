@@ -264,6 +264,7 @@ void MainWindow::ApplyLabels()
         Automation::AutomationProperties::SetHelpText(control, text);
     };
     describe(StartupSwitch(), L"StartupDescription");
+    describe(CompactFlyoutSwitch(), L"UseCompactFlyoutDescription");
     describe(BatteryPercentageSwitch(), L"ShowBatteryPercentageDescription");
     describe(MotionSwitch(), L"ReduceMotionDescription");
     describe(ThresholdChoice(), L"ReminderDescription");
@@ -363,6 +364,7 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
         ApplyFrameTheme();
     }
     BatteryPercentageSwitch().IsOn(data.GetNamedBoolean(L"show_battery_percentage", false));
+    CompactFlyoutSwitch().IsOn(data.GetNamedBoolean(L"compact_enabled", true));
     const bool reduceMotion = data.GetNamedBoolean(L"reduce_motion", false);
     MotionSwitch().IsOn(reduceMotion);
     if (reduceMotion)
@@ -371,8 +373,8 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
                                 ThresholdChoice(), NotificationStyleChoice()})
         control.IsEnabled(!preview);
     for (auto const &control :
-         {StartupSwitch(), BatteryPercentageSwitch(), MotionSwitch(), AutoCheckSwitch(),
-          AutoDownloadSwitch(), SystemProxySwitch(), PreviewSwitch()})
+         {StartupSwitch(), CompactFlyoutSwitch(), BatteryPercentageSwitch(), MotionSwitch(),
+          AutoCheckSwitch(), AutoDownloadSwitch(), SystemProxySwitch(), PreviewSwitch()})
         control.IsEnabled(!preview);
     TestNoticeButton().IsEnabled(!preview);
     auto prefs = data.GetNamedObject(L"update_preferences", JsonObject{});
@@ -589,6 +591,8 @@ void MainWindow::PreferenceToggled(IInspectable const &sender, RoutedEventArgs c
         key = L"reduce_motion";
     else if (control == BatteryPercentageSwitch())
         key = L"show_battery_percentage";
+    else if (control == CompactFlyoutSwitch())
+        key = L"compact_enabled";
     else if (control == AutoCheckSwitch())
         key = L"auto_check";
     else if (control == AutoDownloadSwitch())

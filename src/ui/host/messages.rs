@@ -277,7 +277,7 @@ pub(super) unsafe extern "system" fn wndproc(
             WM_TRAY => {
                 let event = (lparam as u32) & 0xFFFF;
                 if event == WM_LBUTTONUP || event == NIN_SELECT || event == (NIN_SELECT | 1) {
-                    app.open_ui(3);
+                    app.open_ui(if app.config.compact_enabled { 3 } else { 0 });
                 } else if event == WM_CONTEXTMENU || event == WM_RBUTTONUP {
                     app.open_ui(2);
                 }

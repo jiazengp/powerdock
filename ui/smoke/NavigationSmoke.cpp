@@ -73,6 +73,15 @@ void MainWindow::AdvanceNavigationSmoke()
         self->UpdatePreferences(state);
         require(self->BatteryPercentageSwitch().IsOn(),
                 "battery icon percentage did not reach the settings switch");
+        require(self->CompactFlyoutSwitch().IsOn(), "compact tray flyout must default to on");
+        for (const bool enabled : {false, true})
+        {
+            state.Insert(L"compact_enabled", JsonValue::CreateBooleanValue(enabled));
+            self->UpdatePreferences(state);
+            require(self->CompactFlyoutSwitch().IsOn() == enabled &&
+                        !self->CompactFlyoutSwitch().IsEnabled(),
+                    "compact tray preference did not reach the preview settings switch");
+        }
         require(self->OverlayPreferencesPanel().Visibility() == Visibility::Visible,
                 "overlay configuration hidden");
         require(self->OverlayPositionChoice().SelectedIndex() == 3 &&

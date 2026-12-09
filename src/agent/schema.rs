@@ -17,7 +17,7 @@ fn overlay_duration(value: &str) -> Result<u64, String> {
 }
 #[derive(Args, Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[command(group(clap::ArgGroup::new("general").required(true).multiple(true).args(["language","theme","reduce_motion","show_battery_percentage","compact_expanded","auto_check","auto_download","preview_updates","follow_system_proxy","notification_style","notification_sound","notification_after_fullscreen","overlay_position","overlay_duration","overlay_monitor","overlay_transparency"])))]
+#[command(group(clap::ArgGroup::new("general").required(true).multiple(true).args(["language","theme","reduce_motion","show_battery_percentage","compact_enabled","compact_expanded","auto_check","auto_download","preview_updates","follow_system_proxy","notification_style","notification_sound","notification_after_fullscreen","overlay_position","overlay_duration","overlay_monitor","overlay_transparency"])))]
 pub struct GeneralPatch {
     #[arg(long, value_enum)]
     pub language: Option<crate::i18n::Language>,
@@ -29,6 +29,9 @@ pub struct GeneralPatch {
     #[arg(long, action=clap::ArgAction::Set)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_battery_percentage: Option<bool>,
+    #[arg(long, action=clap::ArgAction::Set)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_enabled: Option<bool>,
     /// Remember whether the tray device list is expanded.
     #[arg(long, action=clap::ArgAction::Set)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +66,7 @@ impl GeneralPatch {
             && self.theme.is_none()
             && self.reduce_motion.is_none()
             && self.show_battery_percentage.is_none()
+            && self.compact_enabled.is_none()
             && self.compact_expanded.is_none()
             && self.auto_check.is_none()
             && self.auto_download.is_none()

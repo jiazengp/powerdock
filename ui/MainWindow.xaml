@@ -231,6 +231,7 @@
                 <ComboBoxItem Tag="loc:Seconds120" Content="120 seconds" />
               </ComboBox>
               <ToggleSwitch x:Name="StartupSwitch" Tag="loc:Startup" Header="Launch at sign-in" Toggled="StartupChanged" />
+              <ToggleSwitch x:Name="CompactFlyoutSwitch" Tag="loc:UseCompactFlyout" Header="Use compact tray flyout" IsOn="True" Toggled="PreferenceToggled" />
               <ToggleSwitch x:Name="BatteryPercentageSwitch" Tag="loc:ShowBatteryPercentage" Header="Show percentage in battery icons" Toggled="PreferenceToggled" />
               <Expander x:Name="IgnoredDevicesSection" Tag="loc:IgnoredDevices" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
                 <StackPanel Spacing="8">

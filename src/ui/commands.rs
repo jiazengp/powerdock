@@ -352,6 +352,9 @@ impl App {
                 if let Some(value) = patch.compact_expanded {
                     next.compact_expanded = value;
                 }
+                if let Some(value) = patch.compact_enabled {
+                    next.compact_enabled = value;
+                }
                 if let Some(value) = patch.auto_check {
                     next.updates.auto_check = value;
                 }

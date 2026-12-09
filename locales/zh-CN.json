@@ -4,6 +4,8 @@
   "Overview": "设备",
   "ExpandDevices": "展开所有设备",
   "CollapseDevices": "收起设备列表",
+  "UseCompactFlyout": "使用紧凑托盘面板",
+  "UseCompactFlyoutDescription": "左键点击托盘图标时打开紧凑面板；关闭后改为打开完整窗口。右键仍打开托盘菜单。",
   "IgnoreDevice": "忽略此设备",
   "IgnoreDeviceTitle": "忽略“%{name}”？",
   "IgnoreDeviceDescription": "PowerDock 将隐藏此设备并停止它的电量提醒，重启后仍然生效。可在“设置 > 常规 > 已忽略的设备”中恢复。",
