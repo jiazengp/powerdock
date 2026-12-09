@@ -1,7 +1,7 @@
-# Install once with: pwsh -NoProfile -File scripts/install-hooks.ps1
+# Install once with: pwsh -NoProfile -File scripts/dev/install-hooks.ps1
 #
 # Git hooks are a developer convenience, not the source of truth. The same
-# commands are enforced by scripts/check.ps1 -Full in CI. Keep hooks fast:
+# commands are enforced by scripts/dev/check.ps1 -Full in CI. Keep hooks fast:
 # formatting, generated resources and the cheap language checks only.
 min_version: 2.3.0
 
@@ -9,10 +9,10 @@ pre-commit:
   parallel: false
   jobs:
     - name: format
-      run: pwsh -NoProfile -File scripts/fix.ps1 -Staged
+      run: pwsh -NoProfile -File scripts/dev/fix.ps1 -Staged
       stage_fixed: true
     - name: staged-check
-      run: pwsh -NoProfile -File scripts/check.ps1 -Staged
+      run: pwsh -NoProfile -File scripts/dev/check.ps1 -Staged
       skip:
         - merge
         - rebase
@@ -20,4 +20,4 @@ pre-commit:
 pre-push:
   jobs:
     - name: full-check
-      run: pwsh -NoProfile -File scripts/check.ps1 -Full
+      run: pwsh -NoProfile -File scripts/dev/check.ps1 -Full

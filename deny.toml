@@ -1,4 +1,4 @@
-# cargo-deny policy for PowerDock. Enforced by scripts/check.ps1 and by CI,
+# cargo-deny policy for PowerDock. Enforced by scripts/dev/check.ps1 and by CI,
 # which installs this exact version. See STYLE.md for the policy in prose.
 #
 # Run locally with:

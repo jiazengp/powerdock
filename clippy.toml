@@ -1,4 +1,4 @@
-# Shared clippy configuration for the Rust backend. Enforced by scripts/check.ps1
+# Shared clippy configuration for the Rust backend. Enforced by scripts/dev/check.ps1
 # and the [lints] table in Cargo.toml.
 
 # The Win32 message loop, tray callbacks and COM apartment probes pass these

@@ -97,10 +97,10 @@ jobs:
               - 'locales/**'
               - 'assets/**'
               - 'performance-budgets.json'
-              - 'scripts/*performance*.ps1'
-              - 'scripts/Performance-Results.ps1'
-              - 'scripts/measure-runtime.ps1'
-              - 'scripts/build*.ps1'
+              - 'scripts/performance/**'
+              - 'scripts/build/**'
+              - 'scripts/lib/**'
+              - 'scripts/test/test-performance-workflow.ps1'
               - '.github/workflows/ci.yml'
   windows:
     name: Windows x64
@@ -143,7 +143,7 @@ jobs:
             ui/packages
           key: windows-vs2026-deps-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'ui/packages.lock.json') }}
       - name: Check and build Rust and WinUI
-        run: ./scripts/build.ps1 -Full
+        run: ./scripts/build/build.ps1 -Full
       - name: Install pinned benchmark tool
         if: env.RELEASE_TAG == '' && (needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch')
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
@@ -156,14 +156,14 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: target/performance-baseline
-          key: windows-perf-v1-${{ hashFiles('performance-budgets.json', 'scripts/Performance-Results.ps1', 'scripts/test-performance.ps1', 'scripts/measure-runtime.ps1') }}-${{ github.sha }}
+          key: windows-perf-v1-${{ hashFiles('performance-budgets.json', 'scripts/performance/Performance-Results.ps1', 'scripts/performance/test-performance.ps1', 'scripts/performance/measure-runtime.ps1') }}-${{ github.sha }}
           restore-keys: |
-            windows-perf-v1-${{ hashFiles('performance-budgets.json', 'scripts/Performance-Results.ps1', 'scripts/test-performance.ps1', 'scripts/measure-runtime.ps1') }}-
+            windows-perf-v1-${{ hashFiles('performance-budgets.json', 'scripts/performance/Performance-Results.ps1', 'scripts/performance/test-performance.ps1', 'scripts/performance/measure-runtime.ps1') }}-
       - name: Check idle resource and CLI budgets
         id: performance
         if: env.RELEASE_TAG == '' && (needs.changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch')
         timeout-minutes: 5
-        run: ./scripts/test-performance.ps1 -OutputDirectory target/performance -BaselineDirectory target/performance-baseline
+        run: ./scripts/performance/test-performance.ps1 -OutputDirectory target/performance -BaselineDirectory target/performance-baseline
       - name: Publish performance summary and failure evidence
         if: always() && steps.performance.outcome != 'skipped'
         run: |
@@ -187,7 +187,7 @@ jobs:
         id: ui-performance
         if: github.event_name == 'workflow_dispatch' && inputs.profile-ui
         timeout-minutes: 5
-        run: ./scripts/profile-ui.ps1 -OutputDirectory target/ui-performance
+        run: ./scripts/performance/profile-ui.ps1 -OutputDirectory target/ui-performance
       - name: Upload processed UI performance results
         if: always() && steps.ui-performance.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -204,20 +204,20 @@ jobs:
           dotnet tool restore --configfile NuGet.Config
           if ($LASTEXITCODE -ne 0) { throw 'Pinned Velopack restore failed.' }
       - name: Verify real delta patch, fallback and restart
-        run: ./scripts/test-updates.ps1
+        run: ./scripts/package/test-updates.ps1
       - name: Package portable application
-        run: ./scripts/package.ps1 -MetadataPath target/package.json
+        run: ./scripts/package/package.ps1 -MetadataPath target/package.json
       - name: Verify archive and packaged commands
-        run: ./scripts/test-package.ps1 -MetadataPath target/package.json
+        run: ./scripts/package/test-package.ps1 -MetadataPath target/package.json
       - name: Build self-updating installer, portable and channel feed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ./scripts/package-updates.ps1 -MetadataPath target/package.json -FetchPrevious:($env:RELEASE_TAG -ne '') -Repository '${{ github.repository }}'
+          ./scripts/package/package-updates.ps1 -MetadataPath target/package.json -FetchPrevious:($env:RELEASE_TAG -ne '') -Repository '${{ github.repository }}'
       - name: Verify self-updating portable layout and CLI
-        run: ./scripts/test-managed-package.ps1
+        run: ./scripts/package/test-managed-package.ps1
       - name: Verify Setup installer artifact, version and checksums
-        run: ./scripts/test-setup-package.ps1
+        run: ./scripts/package/test-setup-package.ps1
       - name: Keep successful main performance baseline
         if: success() && github.ref == 'refs/heads/main' && steps.performance.outcome == 'success' && steps.performance-baseline.outputs.cache-hit != 'true'
         run: |

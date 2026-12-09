@@ -7,14 +7,14 @@ PowerDock 常驻后台。没有界面交互时，应尽量不唤醒 CPU，不持
 
 | 场景 | 命令 | 用途 |
 | --- | --- | --- |
-| 模拟后台空闲 + CLI | `./scripts/test-performance.ps1` | CI 资源预算和命令行回归检查 |
+| 模拟后台空闲 + CLI | `./scripts/performance/test-performance.ps1` | CI 资源预算和命令行回归检查 |
 | 仅后台 / 仅 CLI | 同上，传 `-Suite idle` / `-Suite cli` | 本地只验证受影响部分 |
-| 设置页导航 | `./scripts/profile-ui.ps1` | WinUI 布局、渲染操作和资源分析 |
-| 真实设备后台 | `./scripts/measure-runtime.ps1 -CoreProcessId <PID> -DurationSeconds 600 -OutputPath target/hardware-idle.json` | 指定设备、设置下的实机验收 |
-| 设备元数据发现 | `./scripts/measure-discovery.ps1 -Executable ./target/release/powerdock.exe -OutputPath target/discovery.json` | 发现流程；不代表电量读取耗时 |
+| 设置页导航 | `./scripts/performance/profile-ui.ps1` | WinUI 布局、渲染操作和资源分析 |
+| 真实设备后台 | `./scripts/performance/measure-runtime.ps1 -CoreProcessId <PID> -DurationSeconds 600 -OutputPath target/hardware-idle.json` | 指定设备、设置下的实机验收 |
+| 设备元数据发现 | `./scripts/performance/measure-discovery.ps1 -Executable ./target/release/powerdock.exe -OutputPath target/discovery.json` | 发现流程；不代表电量读取耗时 |
 
 性能脚本只使用已有 Release 程序，不隐式构建。先完成相关 lint、测试和
-`scripts/build.ps1`。输出目录必须不存在；每次结果独立保存到 `target/`。
+`scripts/build/build.ps1`。输出目录必须不存在；每次结果独立保存到 `target/`。
 可以用 `-Executable` 指定候选程序，用 `-OutputDirectory` 指定结果目录。
 
 安装测量工具：
@@ -67,9 +67,9 @@ CLI 耗时由 Hyperfine 测量：无中间 shell，输出经管道接收，预�
 摘要。命令失败不能进入成功样本；不要用 `--ignore-failure`。
 
 ```powershell
-./scripts/test-performance.ps1 -OutputDirectory target/perf-before
+./scripts/performance/test-performance.ps1 -OutputDirectory target/perf-before
 # 构建下一版候选程序，再测；旧结果不能覆盖。
-./scripts/test-performance.ps1 -OutputDirectory target/perf-after -BaselineDirectory target/perf-before
+./scripts/performance/test-performance.ps1 -OutputDirectory target/perf-after -BaselineDirectory target/perf-before
 ```
 
 `summary.json` 记录场景版本、预算哈希、二进制 SHA256、源码提交与工作区状态、

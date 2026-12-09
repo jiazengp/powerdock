@@ -1,4 +1,4 @@
-//! Runs in a temporary Velopack portable package created by test-updates.ps1.
+//! Runs in a temporary Velopack portable package created by package/test-updates.ps1.
 use super::*;
 use std::{path::Path, sync::mpsc::Sender};
 use velopack::{
@@ -41,7 +41,7 @@ impl UpdateSource for Recording {
 }
 
 #[test]
-#[ignore = "Run only inside an isolated portable package from scripts/test-updates.ps1"]
+#[ignore = "Run only inside an isolated portable package from scripts/package/test-updates.ps1"]
 fn worker_apply_restart() {
     let packages = packages_dir().unwrap();
     let app = packages.parent().unwrap();

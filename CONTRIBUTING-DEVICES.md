@@ -38,7 +38,7 @@
 
 从 `compatibility` 选择确切的 `interface_id`，查看它的 `local_templates`。只有一个候选时可省略模板参数。有多个候选时，根据协议资料明确指定 `--template TEMPLATE_ID`，先带 `--dry-run` 检查生成的配置。描述符相似只表示模板候选。创建本地配置后，还需核对实际读数，模板缺失时需要增加协议实现。
 
-添加成功返回配置 `profile.id`、监测 `target_id` 和 `refresh_pending`。后台会重新发现并按现有配额监测，可用 `agent devices catalog` 和 `agent devices list --all` 查看结果，需要时用 `agent devices refresh --id TARGET_ID` 请求刷新。若 `reader_enabled` 为 false，可在确认后用 `agent providers reader --reader local_hid --enabled true` 恢复该读取器。
+添加成功返回配置 `profile.id`、监测 `target_id` 和 `refresh_pending`。后台会重新发现并按现有配额监测，可用 `agent devices catalog` 和 `agent devices list --all` 查看结果，需要时用 `agent devices refresh --id TARGET_ID` 请求刷新。若 `reader_enabled` 为 false，可在确认后用 `agent providers reader --reader local-hid --enabled true` 恢复该读取器。
 
 ```powershell
 .\powerdock.exe agent profiles set --id PROFILE_ID --enabled false
@@ -50,7 +50,7 @@
 
 本地配置绑定接口的脱敏 ID、VID/PID、Usage、报告长度和容器指纹，最多 16 条。同一个外设容器只允许一个本地配置。端口或接口变化后，重新核对元数据并用原配置 ID 更新。已有内置适配的接口继续使用原 reader/profile 开关。本地适配与现有设备共同使用 16 个活跃名额和 4 路 I/O，超额条目显示为 `budget_deferred`。
 
-配置只引用已编译模板，不能定义原始请求、脚本或 DLL。新映射保持实机状态 `not_checked`，充电状态未知。降级到不支持本地配置的版本前，删除本地配置并恢复 `local_hid` 读取器的默认启用状态。
+配置只引用已编译模板，不能定义原始请求、脚本或 DLL。新映射保持实机状态 `not_checked`，充电状态未知。降级到不支持本地配置的版本前，删除本地配置并恢复 `local-hid` 读取器的默认启用状态。
 
 | 已有证据 | 优先做法 |
 | --- | --- |
@@ -72,7 +72,7 @@
 ## 4. 验证并提交结果
 
 1. 测试匹配与解析，覆盖相近但不匹配的接口、截断或错误回复、掉线和取消后的迟到回复。注明数据来自实机还是模拟。
-2. 运行 `pwsh -NoProfile -File scripts/check.ps1`。按改动范围补跑 Release 构建、界面或 Agent CLI 检查。
+2. 运行 `pwsh -NoProfile -File scripts/dev/check.ps1`。按改动范围补跑 Release 构建、界面或 Agent CLI 检查。
 3. 在实机上和厂商软件等独立来源对照电量，记录来源、精度和条件。检查充电、重连、唤醒、切换连接方式及厂商软件同时运行。未覆盖的情况标为「待测」。
 4. 在 PR 写明已测和待测项，附上命令、版本、退出码和去掉设备标识的结果。实机读到有效电量后，再标为已支持。
 

@@ -14,10 +14,10 @@
 ```powershell
 git clone https://github.com/jiazengp/powerdock.git
 cd powerdock
-pwsh -NoProfile -File scripts/build.ps1
+pwsh -NoProfile -File scripts/build/build.ps1
 ```
 
-`scripts/build.ps1` 先检查翻译、Rust 格式、Clippy、单元测试、C++ 格式和依赖政策，再构建 Rust 后台和 WinUI 界面，最后按改动范围运行 clang-tidy。只跑快速检查时用 `scripts/check.ps1`，发布前用 `scripts/build.ps1 -Full`。
+`scripts/build/build.ps1` 先检查翻译、Rust 格式、Clippy、单元测试、C++ 格式和依赖政策，再构建 Rust 后台和 WinUI 界面，最后按改动范围运行 clang-tidy。只跑快速检查时用 `scripts/dev/check.ps1`，发布前用 `scripts/build/build.ps1 -Full`。
 
 构建完成后可运行 `target\release\powerdock.exe`，保留同级的 `ui` 文件夹。
 
@@ -26,7 +26,7 @@ pwsh -NoProfile -File scripts/build.ps1
 - 复用现有的设备发现、去重、会话和 I/O 调度。新增协议要校验接口和回复，并处理取消。
 - 电量适配只发送经过验证的身份和电量查询。
 - 界面沿用现有 IPC。单型号适配优先复用现有模块。
-- 翻译维护在 `locales/en-US.json` 和 `locales/zh-CN.json`。两份文件的键和参数名要一致，`.resw` 由 `scripts/generate-resources.ps1` 生成。
+- 翻译维护在 `locales/en-US.json` 和 `locales/zh-CN.json`。两份文件的键和参数名要一致，`.resw` 由 `scripts/build/generate-resources.ps1` 生成。
 - 测试便携版时，从固定目录启动。换目录可能改变 Windows 识别到的托盘身份。
 - 完整规范（Rust、C++/WinUI、`unsafe`/`NOLINT`、JSON 契约、依赖政策）见 [STYLE.md](STYLE.md)。
 
@@ -67,40 +67,13 @@ pwsh -NoProfile -File scripts/build.ps1
 
 ## 检查与 CI
 
-推送 `main`、提交 PR 或手动运行都会触发 CI。CI 会检查代码、构建程序并验证更新包和便携包，完整步骤见 `.github/workflows/ci.yml`。
+推送 `main`、提交 PR 或手动运行会触发 CI。CI 先用固定版本的 `actionlint` 检查工作流，再按路径选择任务；文档改动跳过 Windows 构建，代码、资源、构建配置、许可证和工作流改动执行完整检查和包验证。
 
-每次先在 Linux 上用固定版本的 `actionlint` 检查两个 Actions 工作流，再由
-`dorny/paths-filter` 选择任务。普通文档改动跳过 Windows 构建；代码、资源、
-构建配置、许可证和工作流改动执行 Windows 全量检查、构建与包验证。
-手动运行和发布标签始终构建。后台性能检查另按后端相关路径选择，UI 录制需
-在手动入口勾选。发布复用同一份 CI，不复制构建步骤。
+日常改动运行 `pwsh -NoProfile -File scripts/dev/check.ps1`；提交前运行 `-Full`。改过 C++ 或准备发版时运行 `pwsh -NoProfile -File scripts/build/build.ps1 -Full`（含全量 clang-tidy）。`-Staged` 只检查暂存区，供钩子使用；格式问题用 `scripts/dev/fix.ps1` 或 `-Staged` 修复。完整规则见 [STYLE.md](STYLE.md)。
 
-日常修改可跑 `pwsh -NoProfile -File scripts/check.ps1`。它不维护内容指纹或
-缓存文件，直接执行全量检查；`-Staged` 按暂存输入选择检查组，供 Git 钩子
-使用。只改 C++ 时会检查 Rust/WinUI JSON 契约；改 `.clang-format` 时会检查全部
-C++ 文件。提交钩子的依赖检查只使用缓存；缺少缓存时先运行
-`cargo deny --locked fetch`。提交前跑 `scripts/check.ps1 -Full`，联网更新安全公告；
-改过 C++ 或准备发版时再跑
-`scripts/build.ps1 -Full`（包含全量 clang-tidy）。普通构建在没有 `ui/` 改动
-时会跳过 clang-tidy；只改根目录 `ui/*.cpp` 时只分析这些翻译单元，改头文件、
-XAML、工程或 lint 配置、构建/分析脚本、删除 UI 文件时全量分析。格式问题用
-`scripts/fix.ps1` 自动修；暂存区模式用 `scripts/fix.ps1 -Staged`。
+可选钩子由 [lefthook](https://lefthook.dev/) 管理：`winget install --id evilmartians.lefthook` 后运行 `pwsh -NoProfile -File scripts/dev/install-hooks.ps1`。已有 `core.hooksPath` 时，在现有管理器中接入 `pre-commit` 和 `pre-push`，或手动检查；不要覆盖全局钩子。`check.ps1` 需要 `cargo-deny` 0.22.3，钩子的离线检查缺缓存时先运行 `cargo deny --locked fetch`。
 
-可选的本地钩子由 [lefthook](https://lefthook.dev/) 管理：`winget install --id
-evilmartians.lefthook` 后运行 `pwsh -NoProfile -File scripts/install-hooks.ps1`。
-安装脚本调用官方 `lefthook install`。已有 `core.hooksPath` 时安装会失败，应在
-既有管理器中分别接入 `lefthook run pre-commit` 和 `lefthook run pre-push`，
-或手动运行检查；不要强制覆盖全局钩子。钩子只做快速拦截，CI 仍执行全量检查。
-`check.ps1` 要求 `cargo-deny` 0.22.3；未安装会
-直接失败，CI 同样安装后执行。
-
-设备协议改动要在真实设备上测试，按 [设备贡献指南](CONTRIBUTING-DEVICES.md) 把已测结果和待测项写进 PR。
-
-完整语义审查见 [REVIEW.md](REVIEW.md)。性能场景、预算、基线和实机验收见
-[PERFORMANCE.md](PERFORMANCE.md)。`scripts/test-performance.ps1` 复用 Release 构建，
-检查模拟后台资源和 CLI 耗时；`scripts/profile-ui.ps1` 录制重复设置页导航。
-性能测量按改动触发，提交钩子只跑快速回归。CI 的手动入口可选择 WinUI 性能录制，
-上传分析结果与命令失败诊断，不上传原始 ETL。
+设备协议改动要在真实设备上测试，并按[设备贡献指南](CONTRIBUTING-DEVICES.md)把已测和待测项写进 PR。语义审查和性能要求见 [REVIEW.md](REVIEW.md) 与 [PERFORMANCE.md](PERFORMANCE.md)。
 
 ## 发布
 
@@ -113,12 +86,12 @@ evilmartians.lefthook` 后运行 `pwsh -NoProfile -File scripts/install-hooks.ps
 安装器和更新包使用仓库锁定的 Velopack，通过 .NET SDK 还原工具。
 
 ```powershell
-pwsh -NoProfile -File scripts/package.ps1 -MetadataPath target/package.json
-pwsh -NoProfile -File scripts/test-package.ps1 -MetadataPath target/package.json
+pwsh -NoProfile -File scripts/package/package.ps1 -MetadataPath target/package.json
+pwsh -NoProfile -File scripts/package/test-package.ps1 -MetadataPath target/package.json
 dotnet tool restore --configfile NuGet.Config
-pwsh -NoProfile -File scripts/package-updates.ps1 -MetadataPath target/package.json
-pwsh -NoProfile -File scripts/test-managed-package.ps1
-pwsh -NoProfile -File scripts/test-setup-package.ps1
+pwsh -NoProfile -File scripts/package/package-updates.ps1 -MetadataPath target/package.json
+pwsh -NoProfile -File scripts/package/test-managed-package.ps1
+pwsh -NoProfile -File scripts/package/test-setup-package.ps1
 ```
 
 打包文件默认在 `dist/`。安装器需在实机上验证首次安装、覆盖升级和卸载。

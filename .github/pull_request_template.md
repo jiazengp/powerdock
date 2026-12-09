@@ -4,8 +4,8 @@
 
 ## 验证
 
-- [ ] `./scripts/check.ps1 -Full` 通过。
-- [ ] 改过 C++ 或打包相关：`./scripts/build.ps1 -Full`（含 clang-tidy）通过。
+- [ ] `./scripts/dev/check.ps1 -Full` 通过。
+- [ ] 改过 C++ 或打包相关：`./scripts/build/build.ps1 -Full`（含 clang-tidy）通过。
 - [ ] 新增 `unsafe`/`NOLINT` 均带有具体理由（见 `STYLE.md`）。
 - [ ] 改动 IPC/快照字段时，Rust/WinUI 契约测试通过。
 - [ ] 新增/升级依赖时，版本已锁定、许可证已审，`cargo-deny` 通过。
