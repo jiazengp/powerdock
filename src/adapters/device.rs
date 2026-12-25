@@ -2,6 +2,8 @@ pub(super) mod feature;
 pub(super) mod output;
 mod overlapped;
 
+use crate::battery::{Failure, ReadError};
+
 pub(crate) fn matches_interface_path(path: &[u16], changed: &[String]) -> bool {
     if changed.is_empty() || path.is_empty() {
         return false;
@@ -20,7 +22,6 @@ pub(crate) fn interface_path(path: &[u16]) -> String {
     String::from_utf16_lossy(&path[..end])
 }
 pub(super) use overlapped::Reply;
-pub(super) const QUERY_TIMEOUT: &str = "电量查询超时";
 use serde::Serialize;
 use std::{
     mem::{size_of, zeroed},
@@ -35,7 +36,7 @@ use windows_sys::Win32::{
 
 pub(super) struct Handle(pub(super) HANDLE);
 impl Handle {
-    pub(super) fn open_status(device: &Device, context: &str) -> Result<Self, String> {
+    pub(super) fn open_status(device: &Device, key: &'static str) -> Result<Self, ReadError> {
         // SAFETY: device.path is a NUL-terminated wide string owned by the caller's Device; CreateFileW only reads it.
         let raw = unsafe {
             CreateFileW(
@@ -49,17 +50,17 @@ impl Handle {
             )
         };
         if raw == INVALID_HANDLE_VALUE {
-            return Err(error(context));
+            return Err(io_error(key));
         }
         Ok(Self(raw))
     }
 
-    pub(super) fn flush(&self, context: &str) -> Result<(), String> {
+    pub(super) fn flush(&self, key: &'static str) -> Result<(), ReadError> {
         // SAFETY: self.0 is a HID handle this Handle exclusively owns and closes in Drop.
         if unsafe { HidD_FlushQueue(self.0) } {
             Ok(())
         } else {
-            Err(error(context))
+            Err(io_error(key))
         }
     }
 }
@@ -84,6 +85,13 @@ impl Drop for DeviceSet {
 }
 fn error(context: &str) -> String {
     format!("{context}：{}", std::io::Error::last_os_error())
+}
+fn io_error(key: &'static str) -> ReadError {
+    ReadError::from_status_detail(
+        Failure::ReadFailed,
+        key,
+        std::io::Error::last_os_error().to_string(),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

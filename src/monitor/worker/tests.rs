@@ -12,12 +12,12 @@ const WAIT: Duration = Duration::from_secs(5);
 fn changing_only_keyboard_fallback_preserves_the_route_session() {
     use crate::monitor::discovery::CompositeTarget;
     let keyboard = keyboard_receiver("keyboard-container");
-    let primary = Target::Keyboard(Box::new(CompositeTarget {
+    let primary = Target::MchoseKeyboard(Box::new(CompositeTarget {
         device: keyboard.clone(),
         windows: None,
         standard: None,
     }));
-    let with_fallback = Target::Keyboard(Box::new(CompositeTarget {
+    let with_fallback = Target::MchoseKeyboard(Box::new(CompositeTarget {
         device: keyboard,
         windows: None,
         standard: Some(hid_standard::Device::test_associated(
@@ -123,10 +123,7 @@ fn connection_switch_rechecks_a_receiver_that_initially_does_not_answer() {
                 read += 1;
                 started.send(read).unwrap();
                 if read == 2 {
-                    return Err(ReadError::new(
-                        Failure::SleepSuspected,
-                        mchose::keyboard::WAITING,
-                    ));
+                    return Err(ReadError::from_status(Failure::SleepSuspected, "Status029"));
                 }
                 Ok(battery::Reading::new(
                     battery::Value::reported(80),

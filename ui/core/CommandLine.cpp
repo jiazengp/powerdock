@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "CommandLine.h"
+#include <algorithm>
 #include <cerrno>
 #include <cwchar>
 #include <limits>
@@ -25,6 +26,8 @@ CommandLine CommandLine::Parse()
             parsed.smokeCompact = true;
         else if (option == L"--smoke-updates")
             parsed.smokeUpdates = true;
+        else if (option == L"--smoke-crash")
+            parsed.smokeCrash = true;
         else if (option == L"--smoke-navigation")
             parsed.smokeNavigation = true;
         else if (option == L"--smoke-test")
@@ -61,11 +64,9 @@ CommandLine CommandLine::Parse()
             bool valid = true;
             for (int offset = 0; offset < 4; ++offset)
             {
-                wchar_t *end = nullptr;
                 const auto text = arguments[index + 1 + offset];
-                errno = 0;
-                const long value = std::wcstol(text, &end, 10);
-                if (errno == ERANGE || end == text || !end || *end != L'\0')
+                long value = 0;
+                if (!::TryParseLong(text, value))
                     valid = false;
                 values[offset] = value;
             }
@@ -76,6 +77,41 @@ CommandLine CommandLine::Parse()
                 parsed.hasAnchor = true;
             }
         }
+        else if (option == L"--title" && index + 1 < count)
+            parsed.title = arguments[++index];
+        else if (option == L"--body" && index + 1 < count)
+            parsed.body = arguments[++index];
+        else if (option == L"--device-icon" && index + 1 < count)
+            parsed.deviceIcon = arguments[++index];
+        else if (option == L"--device-type" && index + 1 < count)
+        {
+            parsed.deviceType = arguments[++index];
+            parsed.deviceType.resize(std::min(parsed.deviceType.size(), size_t{64}));
+        }
+        else if (option == L"--numbered-device-icon")
+            parsed.numberedDeviceIcon = true;
+        else if (option == L"--reduce-motion")
+            parsed.reducedMotion = true;
+        else if (option == L"--sound")
+            parsed.sound = true;
+        else if (option == L"--position" && index + 1 < count)
+            parsed.position = arguments[++index];
+        else if (option == L"--duration" && index + 1 < count)
+        {
+            unsigned long long value = 0;
+            if (::TryParseUnsigned(arguments[++index], value))
+                parsed.duration = static_cast<unsigned long>(std::clamp(value, 2ull, 30ull));
+        }
+        else if (option == L"--transparency" && index + 1 < count)
+        {
+            unsigned long long value = 0;
+            if (::TryParseUnsigned(arguments[++index], value) && value <= 100)
+                parsed.transparencyPercent = static_cast<unsigned long>(value);
+        }
+        else if (option == L"--primary-monitor")
+            parsed.primaryMonitor = true;
+        else if (option == L"--motion-probe")
+            parsed.motionProbe = true;
         else if (option == L"--theme" && index + 1 < count)
         {
             std::wstring_view theme(arguments[++index]);
@@ -85,6 +121,11 @@ CommandLine CommandLine::Parse()
                 parsed.theme = Theme::Dark;
         }
     }
+    return parsed;
+}
+CommandLine const &CommandLine::Current()
+{
+    static const CommandLine parsed = Parse();
     return parsed;
 }
 } // namespace winrt::PowerDockUI::implementation

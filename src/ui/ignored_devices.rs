@@ -2,8 +2,6 @@
 use super::*;
 use serde::Deserialize;
 
-pub(super) const SET_IGNORED_TAG: usize = 10;
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SetIgnoredDevice {

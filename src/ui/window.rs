@@ -1,14 +1,16 @@
 //! Frontend process ownership, identity checks and bounded state delivery.
 use super::*;
 
-// Keep each message within the existing limit. The WinUI receiver bounds the
-// assembled snapshot to the same size (see DevicePresentation.cpp).
-const UI_SNAPSHOT_BYTES: usize = 8 * agent::MAX_BYTES;
-const STATE_SINGLE: usize = 1;
-const STATE_START: usize = 5;
-const STATE_MORE: usize = 6;
-const STATE_END: usize = 7;
-const TRAY_ANCHOR: usize = 9;
+pub(super) fn needs_open_refresh(devices: &[battery::Tracked], now: u64) -> bool {
+    devices.is_empty()
+        || !devices
+            .iter()
+            .any(|device| device.last_known(now).is_some())
+}
+
+pub(super) fn replaces_compact_ui(compact_ui: bool, page: u8) -> bool {
+    compact_ui && page != 3
+}
 
 impl App {
     pub(super) fn valid_ui(&self, window: HWND) -> bool {
@@ -39,6 +41,7 @@ impl App {
                 settings::log_error(&format!("Native UI exited: {status}"));
             }
             self.child = None;
+            self.compact_ui = false;
             self.ui = null_mut();
         }
     }
@@ -55,7 +58,12 @@ impl App {
             }
             self.page = page;
             self.reap_ui();
-            self.refresh(false);
+            if replaces_compact_ui(self.compact_ui, page) {
+                self.close_ui();
+            }
+            if needs_open_refresh(&self.devices, settings::now()) {
+                self.refresh(false);
+            }
             if self.child.is_some() {
                 if self.valid_ui(self.ui) {
                     if let Some(child) = &self.child {
@@ -72,12 +80,10 @@ impl App {
                 let exe = std::env::current_exe()
                     .map_err(|error| error.to_string())?
                     .parent()
-                    .ok_or("无法确定程序目录")?
-                    .join("ui/PowerDockUI.exe");
+                    .ok_or_else(|| i18n::text("ProgramDirectoryUnavailable"))?
+                    .join(crate::constants::UI_EXECUTABLE);
                 if !exe.is_file() {
-                    return Err(
-                        "缺少必需的组件。请重新安装 PowerDock，或使用完整便携包。".to_owned()
-                    );
+                    return Err(i18n::text("Status125"));
                 }
                 let mut command = ProcessCommand::new(&exe);
                 let anchor = self.tray_anchor();
@@ -103,28 +109,22 @@ impl App {
                 ]);
                 if self.demo {
                     command.arg("--preview");
-                    let arguments: Vec<_> = std::env::args().collect();
-                    if let Some(index) = arguments.iter().position(|value| value == "--theme")
-                        && let Some(theme) = arguments.get(index + 1)
-                        && matches!(theme.as_str(), "light" | "dark")
-                    {
-                        command.args(["--theme", theme.as_str()]);
+                    if let Some(theme) = &self.preview_theme {
+                        command.args(["--theme", theme]);
                     }
-                }
-                if self.window_mode {
-                    command.arg("--keep-open");
                 }
                 crate::diagnostics::prepare_child(&mut command, self.demo);
                 command
                     .creation_flags(CREATE_NO_WINDOW)
                     .spawn()
-                    .map_err(|e| format!("无法打开原生界面：{e}"))
+                    .map_err(|e| rust_i18n::t!("UiOpenFailed", error = e).into_owned())
             })();
             match result {
                 Ok(mut child) => {
                     crate::diagnostics::attach_child(&mut child, "window");
                     AllowSetForegroundWindow(child.id());
                     self.child = Some(child);
+                    self.compact_ui = page == 3;
                 }
                 Err(error) => {
                     settings::log_error(&error);
@@ -164,6 +164,7 @@ impl App {
             }
         }
         self.child = None;
+        self.compact_ui = false;
         self.ui = null_mut();
     }
     pub(super) fn publish_state(&mut self) {
@@ -172,7 +173,7 @@ impl App {
         }
         let state = self.state_snapshot(false).to_string();
         if state.len() > UI_SNAPSHOT_BYTES {
-            settings::log_error("界面状态超过 IPC 大小限制");
+            settings::log_error(&i18n::text("UiStateTooLarge"));
             return;
         }
         let deadline = Instant::now() + Duration::from_millis(200);
@@ -195,25 +196,15 @@ impl App {
     }
 
     fn send_state_packet(&self, tag: usize, bytes: &[u8], timeout: u32) -> bool {
-        let data = COPYDATASTRUCT {
-            dwData: tag,
-            cbData: bytes.len() as u32,
-            lpData: bytes.as_ptr().cast_mut().cast(),
-        };
-        let mut result = 0;
-        // SAFETY: data points to a local COPYDATASTRUCT whose bytes outlive the synchronous send.
-        unsafe {
-            // A stalled UI must not hold up battery monitoring or tray interaction.
-            SendMessageTimeoutW(
-                self.ui,
-                WM_COPYDATA,
-                self.host as usize,
-                (&data as *const COPYDATASTRUCT) as isize,
-                SMTO_ABORTIFHUNG | SMTO_BLOCK,
-                timeout,
-                &mut result,
-            ) != 0
-                && result != 0
-        }
+        // A stalled UI must not hold up battery monitoring or tray interaction.
+        crate::agent::send_copy_data(
+            self.ui,
+            self.host,
+            tag,
+            bytes,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            timeout,
+        )
+        .is_some_and(|result| result != 0)
     }
 }

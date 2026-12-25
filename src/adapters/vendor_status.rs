@@ -1,8 +1,9 @@
 use super::{
-    device,
+    SourcePolicy, device,
     protocol_table::{self, Fingerprint, MatchSpec, ProtocolRow, ReportLength, UsageMatch},
 };
 use crate::battery::{self, Failure, Kind, Power, Reading, Value};
+use crate::settings::{Profile, ProviderPreferences, Reader};
 use std::{collections::BTreeMap, time::Duration};
 
 mod subscription;
@@ -24,6 +25,21 @@ pub(crate) enum Protocol {
     RapooVt9Pro1k,
     X23ProReceiver,
 }
+
+const RAPOO_PROFILES: &[Profile] = &[Profile::RapooVt9Pro1kExperimental];
+const X23_PROFILES: &[Profile] = &[Profile::EweadnX23ProReceiverExperimental];
+
+pub(crate) const SOURCE_POLICY: SourcePolicy = SourcePolicy::policy(
+    Reader::VendorHidStatus,
+    &[
+        Profile::RapooVt9Pro1kExperimental,
+        Profile::EweadnX23ProReceiverExperimental,
+    ],
+    &[
+        Profile::RapooVt9Pro1kExperimental,
+        Profile::EweadnX23ProReceiverExperimental,
+    ],
+);
 
 const PROTOCOLS: &[ProtocolRow<Protocol>] = &[
     ProtocolRow {
@@ -86,6 +102,28 @@ impl Protocol {
             Power::Unknown,
         )))
     }
+}
+
+pub(crate) fn profile(protocol: Protocol) -> Profile {
+    match protocol {
+        Protocol::RapooVt9Pro1k => Profile::RapooVt9Pro1kExperimental,
+        Protocol::X23ProReceiver => Profile::EweadnX23ProReceiverExperimental,
+    }
+}
+
+pub(crate) fn device_enabled(protocol: Protocol, policy: &ProviderPreferences) -> bool {
+    policy.reader(Reader::VendorHidStatus) && policy.profile(profile(protocol))
+}
+
+pub(crate) fn assessment(protocol: Protocol) -> SourcePolicy {
+    SourcePolicy::assessed(
+        Reader::VendorHidStatus,
+        match protocol {
+            Protocol::RapooVt9Pro1k => RAPOO_PROFILES,
+            Protocol::X23ProReceiver => X23_PROFILES,
+        },
+        "vendor_hid_status",
+    )
 }
 
 #[derive(Clone, PartialEq, Eq)]

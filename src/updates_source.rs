@@ -66,7 +66,7 @@ impl Github {
                 },
                 HttpHeader {
                     Name: "User-Agent".into(),
-                    Value: "PowerDock-updater".into(),
+                    Value: crate::constants::UPDATER_USER_AGENT.into(),
                 },
             ],
         }

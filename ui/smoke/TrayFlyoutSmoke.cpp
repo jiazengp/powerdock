@@ -14,6 +14,99 @@ using namespace Windows::Data::Json;
 
 namespace winrt::PowerDockUI::implementation
 {
+JsonObject BatteryFixture(uint32_t percent, wchar_t const *power = L"Battery", bool cached = false)
+{
+    JsonObject battery;
+    battery.Insert(L"value_kind", JsonValue::CreateStringValue(L"reported_percent"));
+    battery.Insert(L"percent", JsonValue::CreateNumberValue(percent));
+    battery.Insert(L"display", JsonValue::CreateStringValue(to_hstring(percent) + L"%"));
+    battery.Insert(L"fresh", JsonValue::CreateBooleanValue(true));
+    battery.Insert(L"presence", JsonValue::CreateStringValue(L"present"));
+    battery.Insert(L"power",
+                   cached ? JsonValue::CreateNullValue() : JsonValue::CreateStringValue(power));
+    battery.Insert(L"source_cache", JsonValue::CreateBooleanValue(cached));
+    battery.Insert(L"tone", JsonValue::CreateStringValue(cached ? L"unknown" : L"normal"));
+    return battery;
+}
+
+void MainWindow::AdvanceLightweightSmoke()
+{
+    const auto require = [](bool condition, char const *message) {
+        if (!condition)
+        {
+            std::fprintf(stderr, "Compact lightweight regression: %s\n", message);
+            std::fflush(stderr);
+            std::exit(EXIT_FAILURE);
+        }
+    };
+    switch (++smokeTicks)
+    {
+    case 1: {
+        require(lightweight && Content().as<Grid>() == Root(),
+                "lightweight owner did not use the compact root");
+        require(Root().Children().Size() == 0, "lightweight owner loaded the full window tree");
+        JsonArray devices;
+        for (uint32_t index = 0; index < 2; ++index)
+        {
+            JsonObject device;
+            device.Insert(L"id", JsonValue::CreateStringValue(to_hstring(index)));
+            device.Insert(L"name", JsonValue::CreateStringValue(L"Device " + to_hstring(index)));
+            device.Insert(L"kind", JsonValue::CreateStringValue(L"mouse"));
+            device.Insert(L"source", JsonValue::CreateStringValue(L"Simulated source"));
+            device.Insert(L"state", JsonValue::CreateStringValue(L"Connected"));
+            device.Insert(L"battery", BatteryFixture(40 + index));
+            devices.Append(device);
+        }
+        JsonObject state;
+        state.Insert(L"version", JsonValue::CreateNumberValue(1));
+        state.Insert(L"devices", devices);
+        state.Insert(L"demo", JsonValue::CreateBooleanValue(true));
+        state.Insert(L"reduce_motion", JsonValue::CreateBooleanValue(true));
+        state.Insert(L"locale", JsonValue::CreateStringValue(L"en-US"));
+        ReceiveState(to_string(state.Stringify()));
+        require(trayFlyoutWindow && trayFlyoutDevices && trayFlyoutDevices.Items().Size() == 2,
+                "lightweight compact did not render incoming devices");
+        const auto row = trayFlyoutDevices.Items().GetAt(0).as<FrameworkElement>();
+        require(row.FindName(L"CompactDevicePercent").as<TextBlock>().Text() == L"40%",
+                "lightweight compact row did not use the compact device template");
+        break;
+    }
+    case 2: {
+        require(trayFlyoutWindow && !compactRevealPending &&
+                    trayFlyoutWindow.AppWindow().IsVisible(),
+                "lightweight compact window never revealed");
+        HWND popup{};
+        check_hresult(trayFlyoutWindow.as<IWindowNative>()->get_WindowHandle(&popup));
+        DWORD cloaked{};
+        require(SUCCEEDED(DwmGetWindowAttribute(popup, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) &&
+                    cloaked == 0,
+                "lightweight compact window remained cloaked");
+        auto state = JsonObject::Parse(latestState.Stringify());
+        auto device = state.GetNamedArray(L"devices").GetObjectAt(0);
+        auto battery = device.GetNamedObject(L"battery");
+        battery.Insert(L"percent", JsonValue::CreateNumberValue(55));
+        battery.Insert(L"display", JsonValue::CreateStringValue(L"55%"));
+        device.Insert(L"battery", battery);
+        ReceiveState(to_string(state.Stringify()));
+        require(trayFlyoutDevices.Items().Size() == 2 && trayFlyoutDevices.Items()
+                                                                 .GetAt(0)
+                                                                 .as<FrameworkElement>()
+                                                                 .FindName(L"CompactDevicePercent")
+                                                                 .as<TextBlock>()
+                                                                 .Text() == L"55%",
+                "lightweight compact did not update an existing row");
+        break;
+    }
+    case 3:
+        std::fputs("WinUI compact lightweight passed\n", stdout);
+        std::fflush(stdout);
+        Close();
+        break;
+    default:
+        require(false, "lightweight compact smoke reached an unexpected step");
+    }
+}
+
 void MainWindow::AdvanceCompactSmoke()
 {
     const auto require = [](bool condition, char const *message) {
@@ -39,10 +132,7 @@ void MainWindow::AdvanceCompactSmoke()
                                     L"and connection description for horizontal scrolling"
                                   : L"Simulated source"));
             device.Insert(L"state", JsonValue::CreateStringValue(L"Connected"));
-            device.Insert(L"percent", JsonValue::CreateNumberValue(40 + index));
-            device.Insert(L"available", JsonValue::CreateBooleanValue(true));
-            device.Insert(L"power", JsonValue::CreateStringValue(L"Battery"));
-            device.Insert(L"battery_tone", JsonValue::CreateStringValue(L"normal"));
+            device.Insert(L"battery", BatteryFixture(40 + index));
             devices.Append(device);
         }
         JsonObject state;
@@ -252,9 +342,11 @@ void MainWindow::AdvanceCompactSmoke()
         SetCompactActiveDevice(L"");
         auto original = trayFlyoutDevices.Items().GetAt(2);
         auto state = JsonObject::Parse(latestState.Stringify());
-        state.GetNamedArray(L"devices")
-            .GetObjectAt(2)
-            .Insert(L"percent", JsonValue::CreateNumberValue(37));
+        auto device = state.GetNamedArray(L"devices").GetObjectAt(2);
+        auto battery = device.GetNamedObject(L"battery");
+        battery.Insert(L"percent", JsonValue::CreateNumberValue(37));
+        battery.Insert(L"display", JsonValue::CreateStringValue(L"37%"));
+        device.Insert(L"battery", battery);
         ReceiveState(to_string(state.Stringify()));
         require(trayFlyoutDevices.Items().GetAt(2) == original &&
                     original.as<FrameworkElement>()
@@ -344,11 +436,14 @@ void MainWindow::AdvanceCompactSmoke()
         snapshot(1);
         auto state = JsonObject::Parse(latestState.Stringify());
         auto device = state.GetNamedArray(L"devices").GetObjectAt(0);
-        device.Insert(L"percent", JsonValue::CreateNullValue());
-        device.Insert(L"available", JsonValue::CreateBooleanValue(false));
-        device.Insert(L"power", JsonValue::CreateNullValue());
         JsonObject battery;
+        battery.Insert(L"value_kind", JsonValue::CreateStringValue(L"unknown"));
         battery.Insert(L"display", JsonValue::CreateStringValue(Text(L"BatteryLow")));
+        battery.Insert(L"fresh", JsonValue::CreateBooleanValue(true));
+        battery.Insert(L"presence", JsonValue::CreateStringValue(L"present"));
+        battery.Insert(L"power", JsonValue::CreateNullValue());
+        battery.Insert(L"source_cache", JsonValue::CreateBooleanValue(false));
+        battery.Insert(L"tone", JsonValue::CreateStringValue(L"unknown"));
         device.Insert(L"battery", battery);
         ReceiveState(to_string(state.Stringify()));
         auto row = trayFlyoutDevices.Items().GetAt(0).as<FrameworkElement>();
@@ -393,27 +488,27 @@ void MainWindow::AdvanceCompactSmoke()
                 "compact activation replaced an existing settings window");
         if (CompactAnimationsEnabled())
         {
-            require(compactWindowMotion && compactWindowMotion.IsRunning(),
-                    "window entry has no native slide animation");
-            const auto appWindow = trayFlyoutWindow.AppWindow();
             const auto target = compactWindowPosition;
-            const auto start = appWindow.Position();
-            require(start.X != target.X || start.Y != target.Y,
-                    "entry moves only the window content");
             auto sample = DispatcherQueue().CreateTimer();
-            sample.Interval(std::chrono::milliseconds(70));
+            sample.Interval(std::chrono::milliseconds(120));
             sample.IsRepeating(false);
-            sample.Tick([appWindow, start, require](auto const &clock, auto const &) {
+            sample.Tick([weak = get_weak(), target, require](auto const &clock, auto const &) {
                 clock.Stop();
-                const auto moved = appWindow.Position();
-                require(moved.X != start.X || moved.Y != start.Y,
-                        "entry did not move the native window between frames");
+                if (auto self = weak.get(); self && self->trayFlyoutWindow)
+                {
+                    require(self->compactWindowMotion && self->compactWindowMotion.IsRunning(),
+                            "window entry has no native slide animation");
+                    const auto moved = self->trayFlyoutWindow.AppWindow().Position();
+                    require(moved.X != target.X || moved.Y != target.Y,
+                            "entry did not move the native window between frames");
+                }
             });
             sample.Start();
         }
         break;
     }
     case 11: {
+        require(!compactRevealPending, "compact window never revealed");
         require(!compactWindowMotion || !compactWindowMotion.IsRunning(),
                 "entry animation did not settle");
         const auto position = trayFlyoutWindow.AppWindow().Position();

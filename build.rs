@@ -15,24 +15,6 @@ fn main() {
         })
         .collect();
     locales::validate_catalogs(&catalogs).unwrap_or_else(|error| panic!("{error}"));
-    let catalog = &catalogs[1].1;
-    let mut code = String::from("fn status_key(value:&str)->Option<&'static str>{match value {\n");
-    let mut seen = std::collections::BTreeSet::new();
-    for (key, value) in catalog.as_object().unwrap() {
-        if key.starts_with("Status") && seen.insert(value.as_str().unwrap()) {
-            code.push_str(&format!(
-                "{} => Some({}),\n",
-                serde_json::to_string(value.as_str().unwrap()).unwrap(),
-                serde_json::to_string(key).unwrap()
-            ));
-        }
-    }
-    code.push_str("_=>None}}\n");
-    std::fs::write(
-        std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("status_keys.rs"),
-        code,
-    )
-    .unwrap();
     println!("cargo:rerun-if-changed=app.manifest");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rerun-if-changed=assets/PowerDock.ico");

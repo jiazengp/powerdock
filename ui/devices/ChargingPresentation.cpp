@@ -13,6 +13,14 @@ using namespace Windows::Data::Json;
 
 namespace winrt::PowerDockUI::implementation
 {
+void MainWindow::UpdateTimerCadence()
+{
+    if (!timer)
+        return;
+    const bool fast = chargingFeedbackActive || smokeTest || smokeNavigation || smokeCharging ||
+                      smokeCompact || smokeUpdates;
+    timer.Interval(std::chrono::milliseconds(fast ? 500 : 1000));
+}
 void MainWindow::RefreshChargingPresentation()
 {
     if (!latestState || closed)
@@ -29,13 +37,10 @@ void MainWindow::RefreshChargingPresentation()
         const auto id = std::wstring{device.GetNamedString(L"id")};
         live.insert(id);
         auto &state = chargingStates[id];
-        const auto value = device.GetNamedValue(L"percent", JsonValue::CreateNullValue());
-        const auto power = device.GetNamedValue(L"power", JsonValue::CreateNullValue());
-        const bool valid = value.ValueType() == JsonValueType::Number &&
-                           device.GetNamedBoolean(L"available", false) &&
-                           !device.GetNamedBoolean(L"source_cache", false);
-        const auto powerName =
-            power.ValueType() == JsonValueType::String ? power.GetString() : hstring{};
+        const auto reading = ReadDeviceDisplay(device);
+        const bool valid =
+            reading.known && DeviceHasFreshReading(device) && !DeviceIsCached(device);
+        const auto powerName = DevicePower(device);
         const bool charging = valid && powerName == L"Charging";
         // Unknown/stale states do not invent a power transition. A later good
         // response can resume without replaying a false "started charging" hint.
@@ -88,7 +93,7 @@ void MainWindow::RefreshChargingPresentation()
         }
         if (charging)
             hint.Text(Format(L"ChargingPercent",
-                             {{L"value", to_hstring(static_cast<int>(value.GetNumber()))}}));
+                             {{L"value", to_hstring(static_cast<int>(reading.percent))}}));
         // Roll each text/bolt pair up to announce charging and back down to the
         // percentage. The clipped viewport prevents either row leaking outside.
         numberRow.Opacity(announce ? 0 : 1);
@@ -130,6 +135,7 @@ void MainWindow::RefreshChargingPresentation()
         ToolTipService::SetToolTip(hintGlyph, box_value(Text(L"ChargingNow")));
     }
     std::erase_if(chargingStates, [&](auto const &entry) { return !live.contains(entry.first); });
+    UpdateTimerCadence();
 }
 void MainWindow::AdvanceChargingSmoke()
 {
@@ -149,15 +155,19 @@ void MainWindow::AdvanceChargingSmoke()
         device.Insert(L"id", JsonValue::CreateStringValue(L"charging-fixture"));
         device.Insert(L"name", JsonValue::CreateStringValue(L"Charging fixture (simulated)"));
         device.Insert(L"kind", JsonValue::CreateStringValue(L"mouse"));
-        device.Insert(L"percent", JsonValue::CreateNumberValue(percent));
-        device.Insert(L"available", JsonValue::CreateBooleanValue(true));
-        device.Insert(L"source_cache", JsonValue::CreateBooleanValue(cached));
-        device.Insert(L"power",
-                      cached ? JsonValue::CreateNullValue() : JsonValue::CreateStringValue(power));
-        device.Insert(L"battery_tone",
-                      JsonValue::CreateStringValue(cached                 ? L"unknown"
-                                                   : power == L"Charging" ? L"charging"
-                                                                          : L"normal"));
+        JsonObject battery;
+        battery.Insert(L"value_kind", JsonValue::CreateStringValue(L"reported_percent"));
+        battery.Insert(L"percent", JsonValue::CreateNumberValue(percent));
+        battery.Insert(L"display", JsonValue::CreateStringValue(to_hstring(percent) + L"%"));
+        battery.Insert(L"fresh", JsonValue::CreateBooleanValue(true));
+        battery.Insert(L"presence", JsonValue::CreateStringValue(L"present"));
+        battery.Insert(L"power",
+                       cached ? JsonValue::CreateNullValue() : JsonValue::CreateStringValue(power));
+        battery.Insert(L"source_cache", JsonValue::CreateBooleanValue(cached));
+        battery.Insert(L"tone", JsonValue::CreateStringValue(cached                 ? L"unknown"
+                                                             : power == L"Charging" ? L"charging"
+                                                                                    : L"normal"));
+        device.Insert(L"battery", battery);
         JsonArray devices;
         devices.Append(device);
         JsonObject state;
@@ -223,7 +233,7 @@ void MainWindow::AdvanceChargingSmoke()
         auto list = state.GetNamedArray(L"devices");
         auto added = JsonObject::Parse(list.GetObjectAt(0).Stringify());
         added.Insert(L"id", JsonValue::CreateStringValue(L"new-device"));
-        added.Insert(L"power", JsonValue::CreateStringValue(L"Battery"));
+        added.GetNamedObject(L"battery").Insert(L"power", JsonValue::CreateStringValue(L"Battery"));
         list.InsertAt(0, added);
         ReceiveState(to_string(state.Stringify()));
         auto created = DeviceRows().Children().GetAt(0);
@@ -312,14 +322,16 @@ void MainWindow::AdvanceChargingSmoke()
         {
             auto state = JsonObject::Parse(latestState.Stringify());
             auto device = state.GetNamedArray(L"devices").GetObjectAt(0);
-            device.Insert(L"percent", JsonValue::CreateNullValue());
-            device.Insert(L"available", JsonValue::CreateBooleanValue(false));
             JsonObject battery;
+            battery.Insert(L"value_kind", JsonValue::CreateStringValue(L"unknown"));
             battery.Insert(L"display", JsonValue::CreateStringValue(label));
             const bool present = label != Text(L"BatteryAbsent") && label != L"--";
             battery.Insert(L"fresh", JsonValue::CreateBooleanValue(true));
             battery.Insert(L"presence",
                            JsonValue::CreateStringValue(present ? L"present" : L"unknown"));
+            battery.Insert(L"power", JsonValue::CreateNullValue());
+            battery.Insert(L"source_cache", JsonValue::CreateBooleanValue(false));
+            battery.Insert(L"tone", JsonValue::CreateStringValue(L"unknown"));
             device.Insert(L"battery", battery);
             ReceiveState(to_string(state.Stringify()));
             require(card() == original, "precision transition recreated a card");

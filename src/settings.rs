@@ -6,6 +6,7 @@ mod tests;
 #[cfg(test)]
 use crate::battery::Power;
 use crate::battery::{Kind, Reading};
+use crate::i18n;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::{
@@ -81,6 +82,7 @@ pub struct NotificationPreferences {
 pub const OVERLAY_DURATIONS: [u64; 5] = [3, 6, 10, 15, 30];
 pub const ALERT_THRESHOLDS: [u8; 4] = [0, 10, 20, 30];
 pub const POLL_INTERVALS: [u64; 3] = [30, 60, 120];
+const MAX_DEVICE_RECORDS: usize = 32;
 pub fn preset_choices<T: std::fmt::Display>(values: &[T]) -> String {
     values
         .iter()
@@ -153,7 +155,6 @@ pub struct Settings {
     pub version: u32,
     pub threshold: u8,
     pub interval_secs: u64,
-    pub alerts: AlertMemory,
     pub device_alerts: BTreeMap<String, AlertMemory>,
     pub device_thresholds: BTreeMap<String, u8>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -178,7 +179,6 @@ impl Default for Settings {
             version: 1,
             threshold: 20,
             interval_secs: 60,
-            alerts: AlertMemory::default(),
             device_alerts: BTreeMap::new(),
             device_thresholds: BTreeMap::new(),
             device_kind_overrides: BTreeMap::new(),
@@ -201,12 +201,12 @@ impl Settings {
     fn valid(&self) -> bool {
         self.version == 1
             && self.providers.valid()
-            && (2..=30).contains(&self.notifications.duration_secs)
+            && OVERLAY_DURATIONS.contains(&self.notifications.duration_secs)
             && self.notifications.transparency_percent <= 100
-            && self.device_alerts.len() <= 32
-            && self.device_thresholds.len() <= 32
-            && self.device_kind_overrides.len() <= 32
-            && self.ignored_devices.len() <= 32
+            && self.device_alerts.len() <= MAX_DEVICE_RECORDS
+            && self.device_thresholds.len() <= MAX_DEVICE_RECORDS
+            && self.device_kind_overrides.len() <= MAX_DEVICE_RECORDS
+            && self.ignored_devices.len() <= MAX_DEVICE_RECORDS
             && self.ignored_devices.iter().all(|(id, name)| {
                 device_id_valid(id)
                     && !id.starts_with("session-")
@@ -222,17 +222,13 @@ impl Settings {
                 .device_thresholds
                 .iter()
                 .all(|(id, threshold)| device_id_valid(id) && ALERT_THRESHOLDS.contains(threshold))
-            && self
-                .device_alerts
-                .keys()
-                .all(|id| id.len() <= 64 && id.is_ascii())
+            && self.device_alerts.keys().all(|id| device_id_valid(id))
             && ALERT_THRESHOLDS.contains(&self.threshold)
             && POLL_INTERVALS.contains(&self.interval_secs)
     }
     pub fn configure_threshold(&mut self, threshold: u8) {
         if self.threshold != threshold {
             self.threshold = threshold;
-            self.alerts.latched = false;
             for (id, alert) in &mut self.device_alerts {
                 if !self.device_thresholds.contains_key(id) {
                     alert.latched = false;
@@ -250,15 +246,15 @@ impl Settings {
         &mut self,
         id: &str,
         threshold: Option<u8>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), String> {
         if !device_id_valid(id) || threshold.is_some_and(|v| !ALERT_THRESHOLDS.contains(&v)) {
-            return Err("设备 ID 或提醒阈值无效");
+            return Err(i18n::text("Status048"));
         }
         if threshold.is_some()
             && !self.device_thresholds.contains_key(id)
-            && self.device_thresholds.len() >= 32
+            && self.device_thresholds.len() >= MAX_DEVICE_RECORDS
         {
-            return Err("已达到 32 项自定义设备提醒的上限。请先关闭一项，再添加新的提醒。");
+            return Err(i18n::text("Status047"));
         }
         let before = self.threshold_for(id);
         if let Some(value) = threshold {
@@ -272,13 +268,8 @@ impl Settings {
         Ok(())
     }
     pub fn alert_memory(&mut self, id: &str) -> &mut AlertMemory {
-        let legacy = if self.device_alerts.is_empty() {
-            self.alerts.clone()
-        } else {
-            AlertMemory::default()
-        };
         if !self.device_alerts.contains_key(id)
-            && self.device_alerts.len() >= 32
+            && self.device_alerts.len() >= MAX_DEVICE_RECORDS
             && let Some(oldest) = self
                 .device_alerts
                 .iter()
@@ -287,7 +278,7 @@ impl Settings {
         {
             self.device_alerts.remove(&oldest);
         }
-        self.device_alerts.entry(id.to_owned()).or_insert(legacy)
+        self.device_alerts.entry(id.to_owned()).or_default()
     }
     /// Returns whether differing kind overrides on aliases were cleared.
     pub fn merge_device_aliases(&mut self, canonical: &str, aliases: &[String]) -> bool {
@@ -379,61 +370,40 @@ pub fn root() -> PathBuf {
         .join("PowerDock")
 }
 pub fn load() -> (Settings, Option<String>) {
-    let legacy = root().with_file_name("MchoseBattery");
-    load_from(&root(), &legacy)
+    load_from(&root())
 }
-fn load_from(directory: &Path, legacy: &Path) -> (Settings, Option<String>) {
+fn load_from(directory: &Path) -> (Settings, Option<String>) {
     let current = directory.join("settings.json");
-    let old = legacy.join("settings.json");
-    let migrating = !current.exists() && old.exists();
-    let path = if migrating { old } else { current };
     let result = (|| {
-        let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
+        let metadata = fs::metadata(&current).map_err(|e| e.to_string())?;
         if metadata.len() > 16 * 1024 {
-            return Err("设置文件超过大小限制".to_owned());
+            return Err(i18n::text("Status123"));
         }
-        let value: Settings = serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        let value: Settings =
+            serde_json::from_slice(&fs::read(&current).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
         if !value.valid() {
-            return Err("设置版本、阈值或刷新周期无效".into());
+            return Err(i18n::text("Status124"));
         }
         Ok(value)
     })();
     match result {
         Ok(mut value) => {
-            value.notifications.duration_secs = OVERLAY_DURATIONS
-                .iter()
-                .copied()
-                .min_by_key(|preset| {
-                    (
-                        preset.abs_diff(value.notifications.duration_secs),
-                        std::cmp::Reverse(*preset),
-                    )
-                })
-                .unwrap_or(6);
-            value.alerts.resume(now());
             for alert in value.device_alerts.values_mut() {
                 alert.resume(now());
             }
-            let warning = if migrating {
-                save_to(&value, directory)
-                    .err()
-                    .map(|error| format!("旧设置已读取但迁移保存失败：{error}"))
-            } else {
-                None
-            };
-            (value, warning)
+            (value, None)
         }
-        Err(_) if !path.exists() => (Settings::default(), None),
+        Err(_) if !current.exists() => (Settings::default(), None),
         Err(error) => {
             let _ = fs::create_dir_all(directory);
             let _ = fs::copy(
-                &path,
+                &current,
                 directory.join(format!("settings.invalid-{}.json", now())),
             );
             (
                 Settings::default(),
-                Some(format!("设置无效，使用默认值：{error}")),
+                Some(rust_i18n::t!("SettingsInvalidUsingDefaults", error = error).into_owned()),
             )
         }
     }
@@ -443,7 +413,7 @@ pub fn save(settings: &Settings) -> Result<(), String> {
 }
 fn save_to(settings: &Settings, directory: &Path) -> Result<(), String> {
     if !settings.valid() {
-        return Err("拒绝保存无效设置".into());
+        return Err(i18n::text("Status122"));
     }
     let data = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
     atomic_write(directory, "settings", &data, 16 * 1024)
@@ -455,7 +425,7 @@ pub(crate) fn atomic_write(
     limit: usize,
 ) -> Result<(), String> {
     if data.len() > limit {
-        return Err("配置文件超过大小限制".into());
+        return Err(i18n::text("ConfigFileTooLarge"));
     }
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     let path = directory.join(format!("{name}.json"));
@@ -503,4 +473,4 @@ pub fn identity(path: &Path) -> [u8; 16] {
 }
 
 #[cfg(test)]
-mod migration_tests;
+mod preferences_tests;

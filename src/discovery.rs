@@ -24,23 +24,29 @@ const MAX_ENDPOINTS: usize = 256;
 const STOP_TIMEOUT: Duration = Duration::from_millis(500);
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+pub const AEP_CONNECTED: &str = "System.Devices.Aep.IsConnected";
+pub const AEP_ADDRESS: &str = "System.Devices.Aep.DeviceAddress";
+pub const AEP_CONTAINER: &str = "System.Devices.Aep.ContainerId";
+pub const AEP_APPEARANCE: &str = "System.Devices.Aep.Bluetooth.Le.Appearance";
+pub const AEP_ADDRESS_TYPE: &str = "System.Devices.Aep.Bluetooth.Le.AddressType";
 // The same keys are requested by the one-shot repair scan in system.rs.
 pub const PROPERTIES: [&str; 5] = [
-    "System.Devices.Aep.IsConnected",
-    "System.Devices.Aep.DeviceAddress",
-    "System.Devices.Aep.ContainerId",
-    "System.Devices.Aep.Bluetooth.Le.Appearance",
-    "System.Devices.Aep.Bluetooth.Le.AddressType",
+    AEP_CONNECTED,
+    AEP_ADDRESS,
+    AEP_CONTAINER,
+    AEP_APPEARANCE,
+    AEP_ADDRESS_TYPE,
 ];
 
 // Public Windows property-system keys; unsupported/missing properties stay absent.
 // Container Id is DeviceInformation.Id, not System.Devices.Aep.ContainerId.
 // Driver publication of battery changes is best-effort; repair scans remain required.
-const CONTAINER_PROPERTIES: [&str; 3] = [
-    "System.Devices.BatteryLife",
-    "System.Devices.ChargingState",
-    "System.Devices.Connected",
-];
+pub const CONTAINER_BATTERY: &str = "System.Devices.BatteryLife";
+pub const CONTAINER_CHARGING: &str = "System.Devices.ChargingState";
+pub const CONTAINER_CONNECTED: &str = "System.Devices.Connected";
+pub const CONTAINER_ID_FILTER: &str = "System.Devices.ContainerId:=\"";
+const CONTAINER_PROPERTIES: [&str; 3] =
+    [CONTAINER_BATTERY, CONTAINER_CHARGING, CONTAINER_CONNECTED];
 
 struct Catalog<T> {
     generation: u64,

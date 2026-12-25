@@ -270,20 +270,16 @@ void MainWindow::AnimateCompactWindow(Window const &window, bool closing)
                 if (auto self = weak.get())
                     self->CloseUnusedTrayOwner();
             });
-        else
-            window.AppWindow().Move(compactWindowPosition);
         return;
     }
     const auto appWindow = window.AppWindow();
     const auto resting = compactWindowPosition;
     const Windows::Graphics::PointInt32 displaced{resting.X + compactSlideOffset.X,
                                                   resting.Y + compactSlideOffset.Y};
-    const auto from = closing ? appWindow.Position() : displaced;
+    const auto from = appWindow.Position();
     const auto to = closing ? displaced : resting;
     const auto started = std::chrono::steady_clock::now();
     const auto duration = std::chrono::milliseconds(closing ? 160 : 220);
-    if (!closing)
-        appWindow.Move(from);
     compactWindowMotion = DispatcherQueue().CreateTimer();
     compactWindowMotion.Interval(std::chrono::milliseconds(16));
     compactWindowMotion.Tick([weak = get_weak(), window, from, to, started, duration,

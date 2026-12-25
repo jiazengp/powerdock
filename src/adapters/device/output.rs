@@ -29,7 +29,7 @@ pub(in crate::adapters) fn query(
     deadline: Instant,
     mut parse: impl FnMut(&[u8]) -> Result<Option<Reading>, ReadError>,
 ) -> Result<Reading, ReadError> {
-    let check = || -> Result<(), String> {
+    let check = || -> Result<(), ReadError> {
         if epoch.load(Ordering::Acquire) != expected {
             Err("cancelled: HID transaction epoch".into())
         } else if Instant::now() >= deadline {
@@ -42,7 +42,7 @@ pub(in crate::adapters) fn query(
     if request.len() != usize::from(device.output_bytes) || request.first() != Some(&report_id) {
         return Err("unsupported: HID request shape".into());
     }
-    let handle = Handle::open_status(device, "无法访问 HID 状态接口")?;
+    let handle = Handle::open_status(device, "StatusHidStatusAccessFailed")?;
     let mut attributes = HIDD_ATTRIBUTES {
         Size: size_of::<HIDD_ATTRIBUTES>() as u32,
         ..Default::default()
@@ -89,7 +89,7 @@ pub(in crate::adapters) fn query(
         }
     }
     check()?;
-    handle.flush("清理过期 HID 状态失败")?;
+    handle.flush("StatusHidStatusFlushFailed")?;
     let output_len = request.len();
     let (mut read, written) = Reply::request(&handle, input, request, deadline, check)?;
     if written != output_len {

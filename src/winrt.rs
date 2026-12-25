@@ -1,4 +1,5 @@
 //! Shared Windows async ownership, cancellation and deadline contract.
+use crate::battery::{Failure, ReadError};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -13,31 +14,35 @@ pub(crate) fn wait<T: RuntimeType>(
     deadline: Instant,
     generation: &AtomicU64,
     expected: u64,
-) -> Result<T, String> {
-    let operation = operation.map_err(|_| "蓝牙接口无法启动查询")?;
+) -> Result<T, ReadError> {
+    let operation =
+        operation.map_err(|_| ReadError::from_status(Failure::ReadFailed, "Status100"))?;
     loop {
         if generation.load(Ordering::Acquire) != expected {
             let _ = operation.Cancel();
-            return Err("蓝牙查询已取消或超时".into());
+            return Err(ReadError::from_status(Failure::ReadFailed, "Status102"));
         }
         match operation.Status() {
             Ok(status) if status.0 == 0 => {
                 if Instant::now() >= deadline {
                     let _ = operation.Cancel();
-                    return Err("蓝牙查询已取消或超时".into());
+                    return Err(ReadError::from_status(Failure::ReadFailed, "Status102"));
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             Ok(status) if status.0 == 1 => {
                 let result = operation
                     .GetResults()
-                    .map_err(|_| "蓝牙查询结果不可用".to_owned())?;
+                    .map_err(|_| ReadError::from_status(Failure::ReadFailed, "Status103"))?;
                 if generation.load(Ordering::Acquire) != expected || Instant::now() >= deadline {
-                    return Err("cancelled: late Bluetooth result".into());
+                    return Err(ReadError::new(
+                        Failure::Cancelled,
+                        "cancelled: late Bluetooth result",
+                    ));
                 }
                 return Ok(result);
             }
-            _ => return Err("蓝牙查询失败或访问未获允许".into()),
+            _ => return Err(ReadError::from_status(Failure::ReadFailed, "Status101")),
         }
     }
 }

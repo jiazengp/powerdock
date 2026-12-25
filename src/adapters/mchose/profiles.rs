@@ -84,19 +84,11 @@ pub(crate) fn protocol_fingerprint(device: &Device) -> Option<Fingerprint> {
     protocol_table::lookup(PROTOCOLS, device).map(Fingerprint::from_lookup)
 }
 
-pub fn mchose_a7(device: &Device) -> bool {
-    matches!(mouse_protocol(device), Some(A7 { .. }))
-}
-
 pub fn mouse_protocol(device: &Device) -> Option<MouseProtocol> {
     match variant(device)? {
         Variant::Mouse(protocol) => Some(protocol),
         Variant::Keyboard(_) => None,
     }
-}
-
-pub fn mouse_wired(device: &Device) -> bool {
-    mouse_protocol(device).is_some_and(MouseProtocol::wired)
 }
 
 pub fn mchose_keyboard(device: &Device) -> bool {
@@ -145,7 +137,6 @@ mod tests {
                 feature_bytes: 64,
                 ..yjx(pid)
             };
-            assert!(mchose_a7(&device));
             assert_eq!(mouse_protocol(&device), Some(MouseProtocol::A7 { wired }));
             assert!(!mchose_keyboard(&device));
         }

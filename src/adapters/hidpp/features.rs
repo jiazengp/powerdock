@@ -24,16 +24,16 @@ use std::sync::Arc;
 
 pub(super) fn channel_error(error: ChannelError) -> String {
     match error {
-        ChannelError::Timeout | ChannelError::NoResponse => "timeout: HID++ device did not respond",
-        ChannelError::Implementation(_) => "disconnected: HID++ transport failed",
-        _ => "invalid_reply: HID++ channel rejected response",
+        ChannelError::Timeout | ChannelError::NoResponse => "timeout: device did not respond",
+        ChannelError::Implementation(_) => "disconnected: transport failed",
+        _ => "invalid_reply: channel rejected response",
     }
     .into()
 }
 fn feature_error(error: Hidpp20Error) -> String {
     match error {
         Hidpp20Error::Channel(e) => channel_error(e),
-        _ => "invalid_reply: HID++ feature reply".into(),
+        _ => "invalid_reply: feature reply".into(),
     }
 }
 
@@ -59,10 +59,12 @@ impl CachedDevice {
             .map_err(|e| match e {
                 DeviceError::Channel(e) => channel_error(e),
                 DeviceError::DeviceNotFound => {
-                    "disconnected: HID++ peripheral did not answer".into()
+                    "disconnected: peripheral did not answer".into()
                 }
                 // Unknown HID++1.0 receiver/register layouts are never guessed.
-                _ => "unsupported: HID++1.0 live battery probing awaits exact peripheral evidence"
+                _ => {
+                    "unsupported: legacy wireless HID battery probing awaits exact peripheral evidence"
+                }
                     .into(),
             })?;
         let root = device.root();
@@ -115,7 +117,7 @@ impl CachedDevice {
                 capability,
             }
         } else {
-            return Err("unsupported: HID++ device exposes no accepted battery feature".into());
+            return Err("unsupported: device exposes no accepted battery feature".into());
         };
         Ok(Self {
             info,

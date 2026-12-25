@@ -2,16 +2,23 @@
 //! Profile/decoder evidence: SteelMouse d6a849bb, MIT (vendor/STEELMOUSE-MIT.txt).
 use crate::{
     adapters::{
-        device,
+        SourcePolicy, device,
         protocol_table::{self, Fingerprint, MatchSpec, ProtocolRow, ReportLength, UsageMatch},
     },
     battery::{self, Kind, Power, Reading, Value},
+    settings::{Profile as SettingsProfile, Reader},
 };
 mod transport;
 pub(crate) use transport::query;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+pub(crate) const SOURCE_POLICY: SourcePolicy = SourcePolicy::assessed(
+    Reader::SteelseriesHid,
+    &[SettingsProfile::SteelseriesDirectExperimental],
+    "steelseries_direct_experimental",
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -117,7 +124,7 @@ pub fn enumerate_from(interfaces: &[device::Device]) -> Vec<device::Device> {
 
 pub fn request(profile: Profile, length: usize) -> Result<Vec<u8>, String> {
     if !matches!(profile.command, 0x92 | 0xd2) || !matches!(length, 64 | 65) {
-        return Err("unsupported: SteelSeries output shape".into());
+        return Err("unsupported: device output shape".into());
     }
     let mut request = vec![0; length];
     request[1] = profile.command; // report ID zero, then the fixed battery GET.
@@ -128,7 +135,7 @@ pub fn request(profile: Profile, length: usize) -> Result<Vec<u8>, String> {
 /// The selected PID decides the layout; payload zeros never select an offset.
 pub fn parse(profile: Profile, frame: &[u8]) -> Result<Option<Reading>, String> {
     if !matches!(frame.len(), 64 | 65) {
-        return Err("invalid_reply: SteelSeries report length".into());
+        return Err("invalid_reply: device report length".into());
     }
     if frame[0] != 0 || frame[1] != profile.command {
         return Ok(None);
@@ -136,12 +143,12 @@ pub fn parse(profile: Profile, frame: &[u8]) -> Result<Option<Reading>, String> 
     let raw = match profile.layout {
         Layout::Aerox => frame[2],
         Layout::RivalPro if frame[2] == 0 => frame[3],
-        Layout::RivalPro => return Err("invalid_reply: SteelSeries response layout".into()),
+        Layout::RivalPro => return Err("invalid_reply: device response layout".into()),
     };
     let percent = raw & 0x7f;
     // Upstream treats zero as sleep/empty, not a verified empty battery reading.
     if percent == 0 || percent > 100 {
-        return Err("invalid_reply: SteelSeries battery unavailable".into());
+        return Err("invalid_reply: device battery unavailable".into());
     }
     // The charging flag is not hardware-verified here. Do not infer Battery or
     // Charging and do not qualify this experimental source for notifications.

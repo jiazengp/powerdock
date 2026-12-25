@@ -23,7 +23,7 @@ pub fn request(command: Command) -> [u8; REPORT_BYTES] {
     }
     frame
 }
-fn payload(frame: &[u8], command: Command) -> Result<Option<&[u8]>, String> {
+fn payload(frame: &[u8], command: Command) -> Result<Option<&[u8]>, ReadError> {
     if frame.first() != Some(&0)
         || frame.get(1) != Some(&0xaa)
         || frame.get(2) != Some(&command.opcode())
@@ -31,11 +31,11 @@ fn payload(frame: &[u8], command: Command) -> Result<Option<&[u8]>, String> {
         return Ok(None);
     }
     if frame.len() != REPORT_BYTES {
-        return Err("YJX 状态报告长度不符".into());
+        return Err(ReadError::from_status(Failure::ReadFailed, "Status126"));
     }
     Ok(Some(&frame[1..]))
 }
-pub fn matches_reply(frame: &[u8], command: Command) -> Result<bool, String> {
+pub fn matches_reply(frame: &[u8], command: Command) -> Result<bool, ReadError> {
     Ok(payload(frame, command)?.is_some())
 }
 pub fn read(
@@ -45,23 +45,24 @@ pub fn read(
 ) -> Result<Reading, ReadError> {
     if !wired {
         let frame = query(Command::Status)?;
-        let status = payload(&frame, Command::Status)?.ok_or("YJX 接收器状态应答不符")?;
+        let status = payload(&frame, Command::Status)?
+            .ok_or_else(|| ReadError::from_status(Failure::ReadFailed, "Status127"))?;
         match status[8] {
             0 => {}
             1 => {
                 *connection = Some(false);
-                return Err(ReadError::new(
-                    Failure::Disconnected,
-                    "鼠标未连接 · 接收器在线不代表外设在线",
-                ));
+                return Err(ReadError::from_status(Failure::Disconnected, "Status128"));
             }
-            _ => return Err("YJX 返回未知连接状态".into()),
+            _ => {
+                return Err(ReadError::from_status(Failure::ReadFailed, "Status129"));
+            }
         }
     }
     let frame = query(Command::Battery)?;
-    let data = payload(&frame, Command::Battery)?.ok_or("YJX 电量应答不符")?;
+    let data = payload(&frame, Command::Battery)?
+        .ok_or_else(|| ReadError::from_status(Failure::ReadFailed, "Status130"))?;
     if data[8] > 100 {
-        return Err("YJX 返回未知电量".into());
+        return Err(ReadError::from_status(Failure::ReadFailed, "Status131"));
     }
     Ok(Reading {
         value: Value::reported(data[8]),

@@ -20,6 +20,7 @@ fn bluetooth_requires_disconnected_status_from_each_present_transport() {
 fn usb_query_uses_actual_source_and_preserves_standard_priority() {
     let mut usb = Peripheral::test_usb("physical-device", true);
     let mut source = Source::LogitechHidpp;
+    let mut evidence = EvidenceScope::Device;
     let mut connection = Some(true);
     let mut policy = crate::settings::ProviderPreferences::default();
     let reading = |percent| {
@@ -30,19 +31,23 @@ fn usb_query_uses_actual_source_and_preserves_standard_priority() {
         )
     };
 
-    let result = usb.finish_query(
-        Ok(reading(42)),
-        &mut source,
-        &mut connection,
-        &policy,
-        |_| panic!("no standard HID reader configured"),
-    );
+    let result = {
+        let mut output = ReadOutput {
+            source: &mut source,
+            evidence_scope: &mut evidence,
+            connection: &mut connection,
+        };
+        usb.finish_query(Ok(reading(42)), &mut output, &policy, |_| {
+            panic!("no standard HID reader configured")
+        })
+    };
     assert_eq!(result.unwrap().percent(), Some(42));
     assert_eq!(
         source,
         Source::Windows,
         "must label the metadata reading as cached"
     );
+    assert_eq!(evidence, EvidenceScope::OsProfile);
 
     usb.standard_hid = Some(hid_standard::Device::test_associated(
         "physical-device",
@@ -52,15 +57,17 @@ fn usb_query_uses_actual_source_and_preserves_standard_priority() {
         .enabled_experimental
         .insert(crate::settings::Profile::HidStandardExperimental);
     source = Source::SteelSeries;
-    let result = usb.finish_query(
-        Ok(reading(42)),
-        &mut source,
-        &mut connection,
-        &policy,
-        |_| Ok(reading(75)),
-    );
+    let result = {
+        let mut output = ReadOutput {
+            source: &mut source,
+            evidence_scope: &mut evidence,
+            connection: &mut connection,
+        };
+        usb.finish_query(Ok(reading(42)), &mut output, &policy, |_| Ok(reading(75)))
+    };
     assert_eq!(result.unwrap().percent(), Some(75));
     assert_eq!(source, Source::HidStandard);
+    assert_eq!(evidence, EvidenceScope::Endpoint);
 }
 
 #[test]
@@ -85,21 +92,31 @@ fn paired_catalog_absence_does_not_erase_present_classic_brand_candidates() {
 fn hid_fallback_is_independent_of_bt_connection_and_preserves_better_sources() {
     for connected in [[Some(false), Some(false)], [None, None]] {
         let mut source = Source::Windows;
+        let mut evidence = EvidenceScope::OsProfile;
         let mut connection = connected[0];
         let bt = read_connected(connected, |_| panic!("disconnected BT must not query"));
-        let result = standard_hid_fallback(bt, &mut source, &mut connection, || {
-            Ok(Reading::new(
-                crate::battery::Value::reported(42),
-                Kind::Mouse,
-                Power::Unknown,
-            ))
-        })
+        let result = {
+            let mut output = ReadOutput {
+                source: &mut source,
+                evidence_scope: &mut evidence,
+                connection: &mut connection,
+            };
+            standard_hid_fallback(bt, &mut output, || {
+                Ok(Reading::new(
+                    crate::battery::Value::reported(42),
+                    Kind::Mouse,
+                    Power::Unknown,
+                ))
+            })
+        }
         .unwrap();
         assert_eq!(result.percent(), Some(42));
         assert_eq!(source, Source::HidStandard);
+        assert_eq!(evidence, EvidenceScope::Endpoint);
         assert_eq!(connection, Some(true));
     }
     let mut source = Source::BluetoothGatt;
+    let mut evidence = EvidenceScope::OsProfile;
     let mut connection = Some(true);
     let reading = Reading::new(
         crate::battery::Value::reported(12),
@@ -107,21 +124,32 @@ fn hid_fallback_is_independent_of_bt_connection_and_preserves_better_sources() {
         Power::Battery,
     );
     assert_eq!(
-        standard_hid_fallback(
-            Ok(reading.clone()),
-            &mut source,
-            &mut connection,
-            || panic!("do not replace direct GATT")
-        )
+        {
+            let mut output = ReadOutput {
+                source: &mut source,
+                evidence_scope: &mut evidence,
+                connection: &mut connection,
+            };
+            standard_hid_fallback(Ok(reading.clone()), &mut output, || {
+                panic!("do not replace direct GATT")
+            })
+        }
         .unwrap()
         .percent(),
         Some(12)
     );
     source = Source::Windows;
     assert_eq!(
-        standard_hid_fallback(Ok(reading), &mut source, &mut connection, || Err(
-            "access_denied: exclusive".into()
-        ))
+        {
+            let mut output = ReadOutput {
+                source: &mut source,
+                evidence_scope: &mut evidence,
+                connection: &mut connection,
+            };
+            standard_hid_fallback(Ok(reading), &mut output, || {
+                Err("access_denied: exclusive".into())
+            })
+        }
         .unwrap()
         .percent(),
         Some(12)

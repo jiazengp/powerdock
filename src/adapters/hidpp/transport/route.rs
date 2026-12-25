@@ -61,7 +61,7 @@ pub(super) fn declares(
     let boolean_count = boolean.Size().map_err(win_error)?;
     let numeric_count = numeric.Size().map_err(win_error)?;
     if boolean_count > MAX_DESCRIPTIONS || numeric_count > MAX_DESCRIPTIONS {
-        return Err("unsupported: HID++ descriptor exceeds field budget".into());
+        return Err("unsupported: wireless HID descriptor exceeds field budget".into());
     }
     for index in 0..boolean_count {
         let description = boolean.GetAt(index).map_err(win_error)?;

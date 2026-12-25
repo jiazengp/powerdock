@@ -88,7 +88,11 @@ impl App {
                 &mut data.szTip,
                 &format!(
                     "{}{} · {}{} · {}",
-                    if self.demo { "[模拟] " } else { "" },
+                    if self.demo {
+                        i18n::text("PreviewPrefix")
+                    } else {
+                        String::new()
+                    },
                     self.device_name(),
                     number,
                     if self.last.as_ref().and_then(|(r, _)| r.percent()).is_some() && number != "--"
@@ -108,10 +112,11 @@ impl App {
                 if let Some(icon) = new_icon {
                     DestroyIcon(icon);
                 }
-                return Err(format!(
-                    "无法更新托盘图标：{}",
-                    std::io::Error::last_os_error()
-                ));
+                return Err(rust_i18n::t!(
+                    "TrayUpdateFailed",
+                    error = std::io::Error::last_os_error().to_string()
+                )
+                .into_owned());
             }
             if let Some(icon) = new_icon {
                 if !self.icon.is_null() {

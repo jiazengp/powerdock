@@ -17,7 +17,7 @@ fn compact_preferences_default_and_persist_independently() {
         config.compact_enabled = enabled;
         config.compact_expanded = expanded;
         save_to(&config, &scratch).unwrap();
-        let (loaded, warning) = load_from(&scratch, &scratch.join("absent"));
+        let (loaded, warning) = load_from(&scratch);
         assert!(warning.is_none());
         assert_eq!(loaded.compact_enabled, enabled);
         assert_eq!(loaded.compact_expanded, expanded);
@@ -67,7 +67,7 @@ fn local_profiles_atomically_persist_and_failed_save_keeps_previous_binding() {
     let mut invalid = config.clone();
     invalid.providers.local_profiles[0].name = "bad\nname".into();
     assert!(save_to(&invalid, &scratch).is_err());
-    let (loaded, warning) = load_from(&scratch, &scratch.join("absent"));
+    let (loaded, warning) = load_from(&scratch);
     assert!(warning.is_none());
     assert_eq!(
         loaded.providers.local_profiles,
@@ -116,13 +116,13 @@ fn battery_icon_numbers_are_opt_in_and_round_trip_in_settings() {
 }
 
 #[test]
-fn reader_registry_keeps_legacy_ids_and_disabled_reader_precedence() {
+fn reader_registry_keeps_public_ids_and_disabled_reader_precedence() {
     use crate::battery::Source;
     let ids: std::collections::BTreeSet<_> =
         Reader::all().iter().map(|reader| reader.id()).collect();
     assert_eq!(ids.len(), Reader::all().len());
     assert_eq!(Reader::XInput.id(), "xinput");
-    assert_eq!(serde_json::to_value(Reader::XInput).unwrap(), "x_input");
+    assert_eq!(serde_json::to_value(Reader::XInput).unwrap(), "xinput");
     let mut enabled = ProviderPreferences::default();
     enabled
         .enabled_experimental
@@ -375,13 +375,6 @@ fn charge_unknown_and_disabled_do_not_alert() {
     assert!(!AlertMemory::default().eligible(&low(), 0, 100));
 }
 #[test]
-fn threshold_change_is_new_evaluation() {
-    let mut s = Settings::default();
-    s.alerts.latched = true;
-    s.configure_threshold(30);
-    assert!(!s.alerts.latched);
-}
-#[test]
 fn config_rejects_busy_loop_and_unknown_version() {
     let mut s = Settings {
         interval_secs: 0,
@@ -393,11 +386,9 @@ fn config_rejects_busy_loop_and_unknown_version() {
     assert!(!s.valid());
 }
 #[test]
-fn per_device_alert_memory_is_independent_and_old_settings_load() {
-    let mut s: Settings = serde_json::from_str(
-        r#"{"version":1,"threshold":20,"interval_secs":60,"alerts":{"latched":true}}"#,
-    )
-    .unwrap();
+fn per_device_alert_memory_is_independent() {
+    let mut s: Settings =
+        serde_json::from_str(r#"{"version":1,"threshold":20,"interval_secs":60}"#).unwrap();
     assert!(s.device_alerts.is_empty());
     let mut first = AlertMemory::default();
     assert!(first.eligible(&low(), 20, 100));

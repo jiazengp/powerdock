@@ -53,7 +53,6 @@ pub struct Snapshot {
     pub catalog: Vec<Candidate>,
     pub error: Option<String>,
 }
-
 impl Snapshot {
     pub fn identity_version(&self) -> (u64, u64) {
         (self.generation, self.identity_revision)
@@ -195,7 +194,7 @@ fn windows_peripheral(target: &Target) -> Option<&system::Peripheral> {
         Target::Local(t) => t.windows.as_ref(),
         Target::Hidpp(t) => t.windows.as_ref(),
         Target::SteelSeries(t) => t.windows.as_ref(),
-        Target::Keyboard(t) => t.windows.as_ref(),
+        Target::MchoseKeyboard(t) => t.windows.as_ref(),
         _ => None,
     }
 }
@@ -500,43 +499,4 @@ pub fn spawn(
         }
         workers.clear();
     })
-}
-
-pub fn probe_all() -> Result<Vec<Sample>, String> {
-    let latest = Arc::new(Mutex::new(None));
-    let generation = Arc::new(AtomicU64::new(1));
-    let (tx, rx) = mpsc::sync_channel(4);
-    let worker = spawn(
-        rx,
-        latest.clone(),
-        generation.clone(),
-        (0, 0),
-        Controls::new(settings::ProviderPreferences::default()),
-        tx.clone(),
-    );
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let result = loop {
-        let snapshot = latest.lock().ok().and_then(|s| s.clone());
-        if let Some(snapshot) = snapshot {
-            if let Some(error) = snapshot.error {
-                break Err(error);
-            }
-            if snapshot
-                .devices
-                .iter()
-                .all(|d| !d.result.as_ref().is_err_and(ReadError::is_pending))
-                || std::time::Instant::now() >= deadline
-            {
-                break Ok(snapshot.devices);
-            }
-        }
-        if std::time::Instant::now() >= deadline {
-            break Err("设备发现超时".into());
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-    generation.store(u64::MAX, Ordering::Release);
-    let _ = tx.send(Command::Stop);
-    let _ = worker.join();
-    result
 }

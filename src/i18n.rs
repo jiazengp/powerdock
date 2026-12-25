@@ -52,12 +52,46 @@ pub fn device_kind(kind: Kind) -> String {
         Kind::Other => "DeviceKindOther",
     })
 }
-include!(concat!(env!("OUT_DIR"), "/status_keys.rs"));
+pub fn source(source: crate::battery::Source) -> String {
+    text(source_key(source))
+}
+pub fn power(power: crate::battery::Power) -> String {
+    text(power_key(power))
+}
+fn source_key(source: crate::battery::Source) -> &'static str {
+    use crate::battery::Source;
+    match source {
+        Source::SteelSeries => "StatusExperimentalMouseSource",
+        Source::VendorHidStatus => "StatusVendorHidSource",
+        Source::LocalHid => "StatusLocalHidSource",
+        Source::LogitechHidpp => "StatusWirelessHidSource",
+        Source::HidStandard => "StandardHid",
+        Source::Wgi => "WgiSource",
+        Source::XInput => "XinputSource",
+        Source::Mchose => "StatusMouseWirelessSource",
+        Source::MchoseUsb => "StatusMouseUsbSource",
+        Source::MchoseKeyboard => "Status012",
+        Source::MchoseKeyboardUsb => "StatusKeyboardUsbSource",
+        Source::Sennheiser => "Status013",
+        Source::BluetoothGatt => "Status011",
+        Source::Windows => "Status010",
+        Source::Preview => "Status015",
+        Source::Detected => "Status014",
+        Source::Unknown => "Status016",
+    }
+}
+fn power_key(power: crate::battery::Power) -> &'static str {
+    use crate::battery::Power;
+    match power {
+        Power::Battery => "Status002",
+        Power::Charging => "Status001",
+        Power::Full => "Status003",
+        Power::Unknown => "Status004",
+        Power::Inactive => "InactiveDischarge",
+    }
+}
 /// Internal protocol errors retain their stable identifiers; translate at presentation time.
 pub fn status(value: &str) -> String {
-    if let Some(key) = status_key(value) {
-        return text(key);
-    }
     if value.contains(" · ") {
         return value
             .split(" · ")
@@ -65,63 +99,65 @@ pub fn status(value: &str) -> String {
             .collect::<Vec<_>>()
             .join(" · ");
     }
-    if let Some((prefix, detail)) = value.split_once('：')
-        && let Some(key) = status_key(prefix)
-    {
-        return format!("{}: {detail}", text(key));
+    if let Some((prefix, detail)) = value.split_once('：').or_else(|| value.split_once(':')) {
+        let prefix = prefix.trim();
+        let detail = detail.trim_start();
+        if let Some(key) = failure_key(prefix) {
+            return format!("{}: {}", text(key), status(detail));
+        }
     }
     value.to_owned()
+}
+
+fn failure_key(prefix: &str) -> Option<&'static str> {
+    Some(match prefix {
+        "busy" => "FailureBusy",
+        "sleep_suspected" => "FailureSleepSuspected",
+        "timeout" => "FailureTimeout",
+        "access_denied" => "FailureAccessDenied",
+        "unsupported" => "FailureUnsupported",
+        "cancelled" => "FailureCancelled",
+        "budget_deferred" => "FailureBudgetDeferred",
+        "disconnected" => "FailureDisconnected",
+        "invalid_reply" => "FailureInvalidReply",
+        "read_failed" => "FailureReadFailed",
+        _ => return None,
+    })
 }
 #[cfg(test)]
 mod tests {
     #[test]
     fn vendor_source_translates_inside_the_selected_device_status() {
-        let source = crate::battery::Source::VendorHidStatus;
-        let status = format!("充电状态未知 · {}", source.label());
-        let keys: Vec<_> = status.split(" · ").map(super::status_key).collect();
-        assert_eq!(keys, [Some("Status004"), Some("StatusVendorHidSource")]);
         assert_eq!(
-            rust_i18n::t!("StatusVendorHidSource", locale = "en-US"),
+            source_key(crate::battery::Source::VendorHidStatus),
+            "StatusVendorHidSource"
+        );
+        assert_eq!(
+            source(crate::battery::Source::VendorHidStatus),
             "HID battery status (experimental)"
         );
     }
 
     #[test]
-    fn steelseries_source_is_reachable_through_status_translation() {
+    fn experimental_mouse_source_is_reachable_through_status_translation() {
         assert_eq!(
-            super::status_key(crate::battery::Source::SteelSeries.label()),
-            Some("StatusSteelseriesSource")
+            source_key(crate::battery::Source::SteelSeries),
+            "StatusExperimentalMouseSource"
         );
         assert_eq!(
-            rust_i18n::t!("StatusSteelseriesSource", locale = "en-US"),
-            "SteelSeries battery · experimental"
+            source(crate::battery::Source::SteelSeries),
+            "Mouse battery · experimental"
         );
     }
 
     use super::*;
     #[test]
-    fn hid_feature_errors_use_the_english_status_catalog() {
-        for (message, expected) in [
-            (
-                "HID Feature 集合被独占",
-                "The HID feature collection is busy.",
-            ),
-            (
-                "HID Feature 集合访问被拒绝",
-                "Access to the HID feature collection was denied.",
-            ),
-            (
-                "HID Feature 集合已断开",
-                "The HID feature collection disconnected.",
-            ),
-            (
-                "HID WinRT Feature 接口不可用、集合受限或读取失败",
-                "The Windows HID feature interface could not be read.",
-            ),
-        ] {
-            let key = status_key(message)
-                .unwrap_or_else(|| panic!("Missing status translation for {message}"));
-            assert_eq!(rust_i18n::t!(key, locale = "en-US"), expected);
+    fn protocol_failure_prefixes_have_translation_keys() {
+        for prefix in "busy sleep_suspected timeout access_denied unsupported cancelled \
+            budget_deferred disconnected invalid_reply read_failed"
+            .split_whitespace()
+        {
+            assert!(failure_key(prefix).is_some(), "{prefix}");
         }
     }
 
@@ -134,7 +170,6 @@ mod tests {
         catalog::validate_catalogs(&[("en-US", en), ("zh-CN", zh)]).unwrap();
         assert_eq!(rust_i18n::t!("Overview", locale = "en-US"), "Devices");
         assert_eq!(rust_i18n::t!("Overview", locale = "zh-CN"), "设备");
-        assert!(status_key("电量查询超时").is_some());
         assert_eq!(Language::English.locale(), "en-US");
     }
 

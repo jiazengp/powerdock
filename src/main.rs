@@ -3,6 +3,7 @@ mod adapters;
 mod agent;
 mod battery;
 mod command_path;
+mod constants;
 mod diagnostics;
 mod discovery;
 mod i18n;
@@ -14,7 +15,7 @@ mod settings;
 mod ui;
 mod updates;
 mod winrt;
-use adapters::{device, mchose};
+use adapters::device;
 rust_i18n::i18n!("locales", fallback = "en-US");
 
 fn main() {
@@ -59,7 +60,7 @@ fn main_code(args: &[String]) -> i32 {
                 .unwrap()
                 .parent()
                 .unwrap()
-                .join("ui/PowerDockUI.exe");
+                .join(constants::UI_EXECUTABLE);
             let mut command = std::process::Command::new(exe);
             command
                 .args(["--smoke-crash", "--preview"])
@@ -84,19 +85,13 @@ fn main_code(args: &[String]) -> i32 {
     if args.get(1).is_some_and(|arg| arg == "agent") {
         return agent::run(&args[2..]);
     }
-    if let Err(error) = run() {
+    if let Err(error) = run(args) {
         diagnostics::error("application_failed", serde_json::json!({"error":error}));
         eprintln!("{error}");
-        if !std::env::args().any(|arg| {
+        if !args.iter().any(|arg| {
             matches!(
                 arg.as_str(),
-                "--probe-all"
-                    | "--list-devices"
-                    | "--probe"
-                    | "--probe-raw"
-                    | "--diagnose"
-                    | "--notify-test"
-                    | "--export-icons"
+                "--list-devices" | "--diagnose" | "--export-icons"
             )
         }) {
             ui::error_box(&error);
@@ -106,8 +101,7 @@ fn main_code(args: &[String]) -> i32 {
     0
 }
 
-fn run() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().collect();
+fn run(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| arg == "--version") {
         println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -118,27 +112,8 @@ fn run() -> Result<(), String> {
             .ok_or("--export-icons 需要输出 BMP 路径")?;
         return icon::export_preview(std::path::Path::new(path));
     }
-    if args.iter().any(|arg| arg == "--notify-test") {
-        let _com = notify::Com::initialize()?;
-        notify::show(
-            "PowerDock 电量提醒测试",
-            "这是一条测试通知，验证系统原生电量提醒。",
-            notify::TEST_ICON,
-            "test",
-            false,
-        )?;
-        println!("Windows 已接受测试通知请求");
-        return Ok(());
-    }
-    if args
-        .iter()
-        .any(|arg| arg == "--probe-all" || arg == "--list-devices")
-    {
-        let devices = if args.iter().any(|arg| arg == "--probe-all") {
-            monitor::probe_all()?
-        } else {
-            monitor::list()?
-        };
+    if args.iter().any(|arg| arg == "--list-devices") {
+        let devices = monitor::list()?;
         println!(
             "{}",
             serde_json::to_string_pretty(&devices).map_err(|e| e.to_string())?
@@ -153,32 +128,5 @@ fn run() -> Result<(), String> {
         );
         return Ok(());
     }
-    if args
-        .iter()
-        .any(|arg| arg == "--probe" || arg == "--probe-raw")
-    {
-        let generation = std::sync::atomic::AtomicU64::new(1);
-        let target = device::enumerate()?
-            .into_iter()
-            .filter(mchose::profiles::mchose_a7)
-            .min_by_key(|d| {
-                if mchose::profiles::mouse_wired(d) {
-                    0
-                } else {
-                    1
-                }
-            })
-            .ok_or("未找到 A7 V3 Pro 的 64 字节电量接口")?;
-        let reading = if args.iter().any(|arg| arg == "--probe-raw") {
-            mchose::query_diagnostic(&target, &generation, 1)?
-        } else {
-            mchose::query(&target, &generation, 1)?
-        };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&reading).map_err(|e| e.to_string())?
-        );
-        return Ok(());
-    }
-    ui::run(&args)
+    ui::run(args)
 }

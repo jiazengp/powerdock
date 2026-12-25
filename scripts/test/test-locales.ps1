@@ -11,16 +11,19 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/Common.ps1') -Destinatio
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../lib/Locales.ps1') -Destination (Join-Path $fixture 'scripts/lib/Locales.ps1')
 $generator = Join-Path $fixture 'scripts/build/generate-resources.ps1'
 $outputs = @('ui/Strings/en-US/Resources.resw', 'ui/Strings/zh-CN/Resources.resw', 'ui/Generated Files/ProductVersion.g.h')
+$fixtureVersion = '0.0.0-fixture'
 $validEn = @{_version=1;Battery='%{name}: %{percent}%';Literal='A & B < C';NoParameters='PowerDock'}
 $validZh = @{_version=1;Battery='%{percent}% · %{name} %{name}';Literal='甲 & 乙 < 丙';NoParameters='电量'}
 function Write-Fixture {
-    param($English, $Chinese, [string]$Version='0.3.0-preview.2')
+    param($English, $Chinese, [string]$Version='')
+    if (-not $Version) { $Version = $fixtureVersion }
     $English | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $fixture 'locales/en-US.json') -Encoding utf8
     $Chinese | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $fixture 'locales/zh-CN.json') -Encoding utf8
     "[package]`nversion = `"$Version`"" | Set-Content -LiteralPath (Join-Path $fixture 'Cargo.toml') -Encoding utf8
 }
 function Assert-Rejected {
-    param($English, $Chinese, [string]$Expected, [string]$Version='0.3.0-preview.2')
+    param($English, $Chinese, [string]$Expected, [string]$Version='')
+    if (-not $Version) { $Version = $fixtureVersion }
     Write-Fixture -English $English -Chinese $Chinese -Version $Version
     foreach ($output in $outputs) {
         $path = Join-Path $fixture $output
@@ -46,7 +49,9 @@ try {
         }
     }
     $header = Get-Content -LiteralPath (Join-Path $fixture $outputs[2]) -Raw
-    if ($header -notmatch 'PD_FILE_FLAGS 0x2L' -or $header -notmatch 'PD_FILE_VERSION 0,3,0,0') { throw 'Prerelease version metadata changed' }
+    $version = ($fixtureVersion.Split('-')[0]).Split('.')
+    $expectedVersion = 'PD_FILE_VERSION {0},{1},{2},0' -f $version[0], $version[1], $version[2]
+    if ($header -notmatch 'PD_FILE_FLAGS 0x2L' -or $header -notmatch [regex]::Escape($expectedVersion)) { throw 'Prerelease version metadata changed' }
 
     $cases = @(
         @{Value=@{_version=1;Other='text'};Expected='zh-CN: keys differ'},

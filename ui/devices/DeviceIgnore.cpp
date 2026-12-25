@@ -18,14 +18,7 @@ bool MainWindow::SetDeviceIgnored(hstring const &id, hstring const &token, bool 
     operation.Insert(L"id", JsonValue::CreateStringValue(id));
     operation.Insert(L"token", JsonValue::CreateStringValue(token));
     operation.Insert(L"ignored", JsonValue::CreateBooleanValue(ignored));
-    auto bytes = to_string(operation.Stringify());
-    COPYDATASTRUCT packet{HostProtocol::IgnoreDevice, static_cast<DWORD>(bytes.size()),
-                          bytes.data()};
-    DWORD_PTR result{};
-    const auto sent =
-        SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
-                            reinterpret_cast<LPARAM>(&packet), SMTO_ABORTIFHUNG, 1500, &result);
-    return sent && result == 1;
+    return SendOperation(operation, HostProtocol::IgnoreDevice, 1500).value_or(0) == 1;
 }
 
 winrt::fire_and_forget MainWindow::ConfirmIgnoreDevice(hstring id, FrameworkElement origin)
@@ -113,8 +106,7 @@ void MainWindow::UpdateIgnoredDevices()
     visibleDevices.reserve(devices.Size());
     for (auto const &item : devices)
         visibleDevices.push_back(item.GetObject());
-    auto rowTemplate =
-        Root().Resources().Lookup(box_value(L"IgnoredDeviceTemplate")).as<DataTemplate>();
+    auto rowTemplate = Resource(L"IgnoredDeviceTemplate").as<DataTemplate>();
     SyncRows(
         IgnoredDeviceRows().Items(), visibleDevices,
         [](JsonObject const &device) { return device.GetNamedString(L"id", L""); },

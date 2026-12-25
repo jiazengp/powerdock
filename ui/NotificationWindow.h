@@ -1,8 +1,9 @@
 #pragma once
+#include "CommandLine.h"
 #include "NotificationIcon.h"
+#include "SettingsCatalog.h"
 #include <memory>
 #include <chrono>
-#include <vector>
 #include <string>
 #include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Windows.UI.Composition.h>
@@ -10,7 +11,8 @@
 
 struct NotificationWindow : std::enable_shared_from_this<NotificationWindow>
 {
-    winrt::Microsoft::UI::Xaml::Window Show(std::vector<std::wstring> const &arguments);
+    winrt::Microsoft::UI::Xaml::Window Show(
+        winrt::PowerDockUI::implementation::CommandLine const &options);
 
   private:
     enum class Phase
@@ -45,8 +47,10 @@ struct NotificationWindow : std::enable_shared_from_this<NotificationWindow>
     bool reduced{false}, smoke{false}, sound{false}, motionProbe{false};
     bool appearanceRefreshObserved{false};
     int preparedFrames{0};
-    unsigned long duration{6};
-    unsigned long transparencyPercent{20}, effectiveTransparency{0};
+    unsigned long duration{winrt::PowerDockUI::implementation::SettingsCatalog::DefaultDuration};
+    unsigned long transparencyPercent{
+        winrt::PowerDockUI::implementation::SettingsCatalog::DefaultTransparency},
+        effectiveTransparency{0};
     float offscreen{400.f};
     Phase phase{Phase::Preparing};
     std::chrono::steady_clock::time_point phaseStarted{};

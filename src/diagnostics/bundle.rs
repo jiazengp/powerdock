@@ -28,7 +28,7 @@ fn binaries() -> Value {
     let ui = core
         .parent()
         .unwrap_or(Path::new("."))
-        .join("ui/PowerDockUI.exe");
+        .join(crate::constants::UI_EXECUTABLE);
     let hashes = [core, ui]
         .into_iter()
         .filter_map(|path| {

@@ -5,6 +5,7 @@
 #include "RowSync.h"
 #include <cmath>
 #include <utility>
+#include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 
 using namespace winrt;
@@ -60,6 +61,11 @@ void MainWindow::ShowTrayFlyout()
         return;
 
     Window flyout;
+    HWND flyoutHwnd{};
+    check_hresult(flyout.as<IWindowNative>()->get_WindowHandle(&flyoutHwnd));
+    const BOOL cloaked = TRUE;
+    const bool canCloak =
+        SUCCEEDED(DwmSetWindowAttribute(flyoutHwnd, DWMWA_CLOAK, &cloaked, sizeof(cloaked)));
     trayFlyoutWindow = flyout;
     compactActiveDevice = L"";
     compactFocusBounds = {};
@@ -72,14 +78,11 @@ void MainWindow::ShowTrayFlyout()
     presenter.IsAlwaysOnTop(true);
     flyout.AppWindow().SetPresenter(presenter);
     flyout.AppWindow().IsShownInSwitchers(false);
-    flyout.SystemBackdrop(CreateWindowAcrylicBackdrop());
-    trayFlyoutContent = Root()
-                            .Resources()
-                            .Lookup(box_value(L"CompactFlyoutTemplate"))
-                            .as<DataTemplate>()
-                            .LoadContent()
-                            .as<Grid>();
+    flyout.SystemBackdrop(CreateWindowAcrylicBackdrop(true));
+    trayFlyoutContent =
+        Resource(L"CompactFlyoutTemplate").as<DataTemplate>().LoadContent().as<Grid>();
     trayFlyoutDevices = trayFlyoutContent.FindName(L"CompactDevices").as<ListView>();
+    trayFlyoutDevices.ItemContainerTransitions(Media::Animation::TransitionCollection{});
     trayFlyoutDevices.ItemClick([weak = get_weak()](auto const &, ItemClickEventArgs const &e) {
         if (auto self = weak.get())
         {
@@ -87,12 +90,10 @@ void MainWindow::ShowTrayFlyout()
             self->SetCompactActiveDevice(self->compactActiveDevice == id ? L"" : id);
         }
     });
-    trayFlyoutContent.Loaded([weak = get_weak()](auto const &, auto const &) {
+    trayFlyoutContent.Loaded([weak = get_weak()](auto const &sender, auto const &) {
         if (auto self = weak.get(); self && self->trayFlyoutWindow)
-        {
-            self->RefreshTrayFlyout();
-            self->AnimateCompactWindow(self->trayFlyoutWindow, false);
-        }
+            if (self->trayFlyoutContent == sender)
+                self->PlaceTrayFlyout();
     });
     InitializeFrostedBackdrop(
         trayFlyoutContent.FindName(L"CompactFocusBackdrop").as<Border>(),
@@ -153,8 +154,6 @@ void MainWindow::ShowTrayFlyout()
             }
         });
     flyout.Content(trayFlyoutContent);
-    HWND flyoutHwnd{};
-    flyout.as<IWindowNative>()->get_WindowHandle(&flyoutHwnd);
     const auto style = GetWindowLongPtrW(flyoutHwnd, GWL_EXSTYLE);
     const bool inspectablePreview = preview && smokeCompact && keepOpen;
     SetWindowLongPtrW(flyoutHwnd, GWL_EXSTYLE,
@@ -166,12 +165,14 @@ void MainWindow::ShowTrayFlyout()
         if (auto self = weak.get();
             self && self->trayFlyoutWindow == sender &&
             e.WindowActivationState() == WindowActivationState::Deactivated &&
-            !self->smokeCompact && !self->compactDialogOpen)
+            !self->compactRevealPending && !self->smokeCompact && !self->smokeTest &&
+            !self->compactDialogOpen)
             self->CloseTrayFlyout();
     });
     flyout.Closed([weak = get_weak()](auto const &sender, auto const &) {
         if (auto self = weak.get(); self && self->trayFlyoutWindow == sender)
         {
+            self->CancelTrayFlyoutReveal();
             self->trayFlyoutWindow = nullptr;
             self->trayFlyoutContent = nullptr;
             self->trayFlyoutDevices = nullptr;
@@ -179,11 +180,79 @@ void MainWindow::ShowTrayFlyout()
             self->CloseUnusedTrayOwner();
         }
     });
+    compactRevealPending = true;
     RefreshTrayFlyout();
     CloseTrayMenu();
+    if (!canCloak)
+    {
+        RevealTrayFlyout();
+        return;
+    }
+    compactRenderedToken = Media::CompositionTarget::Rendered(
+        [weak = get_weak()](auto const &, Media::RenderedEventArgs const &) {
+            if (auto self = weak.get(); self && self->trayFlyoutContent &&
+                                        self->trayFlyoutContent.IsLoaded() &&
+                                        self->trayFlyoutWindow.AppWindow().IsVisible())
+            {
+                Media::CompositionTarget::Rendered(std::exchange(self->compactRenderedToken, {}));
+                self->RevealTrayFlyoutAfterCommit(self->trayFlyoutWindow);
+            }
+        });
+    compactRevealFallback = DispatcherQueue().CreateTimer();
+    compactRevealFallback.Interval(std::chrono::milliseconds(500));
+    compactRevealFallback.IsRepeating(false);
+    compactRevealFallback.Tick([weak = get_weak()](auto const &timer, auto const &) {
+        timer.Stop();
+        if (auto self = weak.get())
+            self->RevealTrayFlyout();
+    });
+    compactRevealFallback.Start();
+    flyout.AppWindow().Show(false);
+}
+
+fire_and_forget MainWindow::RevealTrayFlyoutAfterCommit(Window flyout)
+{
+    const auto weak = get_weak();
+    try
+    {
+        co_await flyout.Compositor().RequestCommitAsync();
+    }
+    catch (hresult_error const &error)
+    {
+        OutputDebugStringW(error.message().c_str());
+        co_return;
+    }
+    if (auto self = weak.get(); self && self->trayFlyoutWindow == flyout)
+        self->RevealTrayFlyout();
+}
+
+void MainWindow::CancelTrayFlyoutReveal()
+{
+    compactRevealPending = false;
+    if (auto token = std::exchange(compactRenderedToken, {}); token.value)
+        Media::CompositionTarget::Rendered(token);
+    if (auto fallback = std::exchange(compactRevealFallback, nullptr))
+        fallback.Stop();
+}
+
+void MainWindow::RevealTrayFlyout()
+{
+    if (!compactRevealPending || !trayFlyoutWindow || closed)
+        return;
+    CancelTrayFlyoutReveal();
+    auto flyout = trayFlyoutWindow;
     AnimateCompactWindow(flyout, false);
+    HWND flyoutHwnd{};
+    flyout.as<IWindowNative>()->get_WindowHandle(&flyoutHwnd);
+    const BOOL cloaked = FALSE;
+    if (FAILED(DwmSetWindowAttribute(flyoutHwnd, DWMWA_CLOAK, &cloaked, sizeof(cloaked))))
+        OutputDebugStringW(L"Failed to clear the compact flyout cloak.\n");
     flyout.Activate();
     SetForegroundWindow(flyoutHwnd);
+    if (!trayFlyoutContent || !trayFlyoutDevices)
+        return;
+    trayFlyoutDevices.ClearValue(ItemsControl::ItemContainerTransitionsProperty());
+    auto expand = trayFlyoutContent.FindName(L"CompactExpandButton").as<Button>();
     if (expand.Visibility() == Visibility::Visible)
         expand.Focus(FocusState::Programmatic);
     else
@@ -195,6 +264,8 @@ void MainWindow::CloseTrayFlyout()
     auto flyout = std::exchange(trayFlyoutWindow, nullptr);
     if (!flyout)
         return;
+    const bool wasRevealed = !compactRevealPending;
+    CancelTrayFlyoutReveal();
     // The click handler normally persists the toggle before closing. This
     // fallback covers a host snapshot that raced the dismissal.
     if (!preview && latestState &&
@@ -210,7 +281,13 @@ void MainWindow::CloseTrayFlyout()
         trayFlyoutContent.IsHitTestVisible(false);
     trayFlyoutContent = nullptr;
     trayFlyoutDevices = nullptr;
-    AnimateCompactWindow(flyout, true);
+    if (wasRevealed)
+        AnimateCompactWindow(flyout, true);
+    else
+    {
+        flyout.Close();
+        CloseUnusedTrayOwner();
+    }
 }
 
 void MainWindow::RefreshTrayFlyout()
@@ -257,8 +334,7 @@ void MainWindow::RefreshTrayFlyout()
             motion->second.animation.as<Microsoft::UI::Xaml::Media::Animation::Storyboard>().Stop();
         motion = compactMotions.erase(motion);
     }
-    auto rowTemplate =
-        Root().Resources().Lookup(box_value(L"CompactDeviceTemplate")).as<DataTemplate>();
+    auto rowTemplate = Resource(L"CompactDeviceTemplate").as<DataTemplate>();
     SyncRows(
         trayFlyoutDevices.Items(), visible,
         [](JsonObject const &device) { return device.GetNamedString(L"id", L""); },
@@ -338,14 +414,11 @@ void MainWindow::UpdateCompactRow(FrameworkElement const &row, JsonObject const 
             device.GetNamedString(L"display_kind", device.GetNamedString(L"kind", L"other"))));
     const auto reading = ReadDeviceDisplay(device);
     const bool known = reading.known;
-    const bool available = device.GetNamedBoolean(L"available", false);
-    const bool cached = device.GetNamedBoolean(L"source_cache", false);
+    const bool available = DeviceHasFreshReading(device);
+    const bool cached = DeviceIsCached(device);
     auto label = row.FindName(L"CompactDevicePercent").as<TextBlock>();
     SetCompactText(label, reading.text);
-    const auto power = device.GetNamedValue(L"power", JsonValue::CreateNullValue());
-    const bool charging = known && available && !cached &&
-                          power.ValueType() == JsonValueType::String &&
-                          power.GetString() == L"Charging";
+    const bool charging = known && available && !cached && DevicePower(device) == L"Charging";
     row.FindName(L"CompactChargingGlyph")
         .as<UIElement>()
         .Visibility(charging ? Visibility::Visible : Visibility::Collapsed);
@@ -359,7 +432,7 @@ void MainWindow::UpdateCompactRow(FrameworkElement const &row, JsonObject const 
     if (const auto styleKey = BatteryToneStyleKey(device); !*styleKey)
         bar.ClearValue(FrameworkElement::StyleProperty());
     else
-        bar.Style(Root().Resources().Lookup(box_value(hstring{styleKey})).as<Style>());
+        bar.Style(Resource(hstring{styleKey}).as<Style>());
     auto status = row.FindName(L"CompactDeviceState").as<TextBlock>();
     SetCompactText(status, cached                ? Text(L"CachedReading")
                            : known && !available ? Text(L"OldReading")
@@ -432,6 +505,11 @@ void MainWindow::PlaceTrayFlyout()
     const auto size = appWindow.Size();
     if (size.Width != width || size.Height != height)
         appWindow.ResizeClient({width, height});
+    if (compactRevealPending && CompactAnimationsEnabled())
+    {
+        x += compactSlideOffset.X;
+        y += compactSlideOffset.Y;
+    }
     const auto position = appWindow.Position();
     if ((!compactWindowMotion || !compactWindowMotion.IsRunning()) &&
         (position.X != x || position.Y != y))

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "DeviceState.h"
 #include "MainWindow.xaml.h"
+#include "SettingsCatalog.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -117,7 +118,8 @@ void MainWindow::UpdateDeviceActions(Button const &more, JsonObject const &devic
         }
     }
     UpdateReminderMenu(menu, device,
-                       latestState ? static_cast<int>(latestState.GetNamedNumber(L"threshold", 20))
-                                   : 20);
+                       latestState ? static_cast<int>(latestState.GetNamedNumber(
+                                         L"threshold", SettingsCatalog::DefaultThreshold))
+                                   : static_cast<int>(SettingsCatalog::DefaultThreshold));
 }
 } // namespace winrt::PowerDockUI::implementation

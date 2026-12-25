@@ -6,8 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
 
-pub(super) const SET_DEVICE_KIND_TAG: usize = 8;
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SetDeviceKind {

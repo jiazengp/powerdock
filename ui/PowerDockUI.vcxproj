@@ -66,7 +66,7 @@
   </ItemGroup>
   <ItemGroup><Manifest Include="app.manifest" /><ResourceCompile Include="PowerDockUI.rc" /></ItemGroup>
   <ItemGroup><PRIResource Include="Strings\en-US\Resources.resw"/><PRIResource Include="Strings\zh-CN\Resources.resw"/></ItemGroup>
-  <ItemGroup><ApplicationDefinition Include="App.xaml" /><Page Include="MainWindow.xaml" /></ItemGroup>
+  <ItemGroup><ApplicationDefinition Include="App.xaml" /><Page Include="CompactResources.xaml" /><Page Include="MainWindow.xaml" /></ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="core\CommandLine.h" />

@@ -4,6 +4,7 @@ fn sample(value: Value, source: Source, at: u64) -> Sample {
         id: "device".into(),
         name: "Device".into(),
         source,
+        evidence_scope: EvidenceScope::Device,
         kind: Kind::Mouse,
         connection: Some(true),
         at,

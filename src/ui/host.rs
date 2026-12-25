@@ -39,13 +39,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
     unsafe {
         let _com = notify::Com::initialize()?;
         let demo = args.iter().any(|x| x == "--preview");
+        let preview_theme = args
+            .windows(2)
+            .find(|pair| pair[0] == "--theme" && matches!(pair[1].as_str(), "light" | "dark"))
+            .map(|pair| pair[1].clone());
         let host_title = if demo {
-            "PowerDock Preview Host"
+            crate::constants::HOST_PREVIEW_TITLE
         } else {
-            "PowerDock Host"
+            crate::constants::HOST_TITLE
         };
         if args.iter().any(|arg| arg == "--quit") {
-            let host = FindWindowW(wide("PowerDock.Host").as_ptr(), wide(host_title).as_ptr());
+            let host = FindWindowW(
+                wide(crate::constants::HOST_CLASS).as_ptr(),
+                wide(host_title).as_ptr(),
+            );
             if !host.is_null() && PostMessageW(host, WM_CLOSE, 0, 0) == 0 {
                 return Err(std::io::Error::last_os_error().to_string());
             }
@@ -55,9 +62,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             null(),
             0,
             wide(if demo {
-                "Local\\PowerDock.Native.Preview"
+                crate::constants::HOST_PREVIEW_MUTEX
             } else {
-                "Local\\PowerDock.Native"
+                crate::constants::HOST_MUTEX
             })
             .as_ptr(),
         );
@@ -65,7 +72,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             return Err(std::io::Error::last_os_error().to_string());
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let host = FindWindowW(wide("PowerDock.Host").as_ptr(), wide(host_title).as_ptr());
+            let host = FindWindowW(
+                wide(crate::constants::HOST_CLASS).as_ptr(),
+                wide(host_title).as_ptr(),
+            );
             if !host.is_null() {
                 PostMessageW(host, WM_OPEN, 0, 0);
             }
@@ -74,7 +84,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(null());
-        let class_name = wide("PowerDock.Host");
+        let class_name = wide(crate::constants::HOST_CLASS);
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance,
@@ -97,7 +107,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             match crate::identity::Directory::load() {
                 Ok(d) => Some(d),
                 Err(e) => {
-                    load_error = Some(format!("设备目录未加载：{e}"));
+                    load_error =
+                        Some(rust_i18n::t!("DeviceCatalogUnavailable", error = e).into_owned());
                     None
                 }
             }
@@ -140,7 +151,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 busy: false,
                 dark: theme_dark(),
                 demo,
-                window_mode: args.iter().any(|arg| arg == "--window"),
+                preview_theme,
                 headless: demo && args.iter().any(|arg| arg == "--headless"),
                 generation,
                 latest: Arc::new(Mutex::new(None)),
@@ -149,6 +160,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 last_manual: None,
                 dpi: 96,
                 child: None,
+                compact_ui: false,
                 ui: null_mut(),
                 page: 0,
                 updates: update_controller,
@@ -220,7 +232,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         {
             SetTimer(host, TIMER_EXIT, s * 1000, None);
         }
-        if !app.headless && (demo || args.iter().any(|x| x == "--show" || x == "--window")) {
+        if !app.headless && (demo || args.iter().any(|x| x == "--show")) {
             app.open_ui(0);
         }
         if !demo
@@ -262,11 +274,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if !app.notification.is_null() {
             UnregisterDeviceNotification(app.notification);
         }
-        if !demo {
-            app.config.alerts.last_seen = settings::now();
-            if let Err(e) = settings::save(&app.config) {
-                settings::log_error(&e);
-            }
+        if !demo && let Err(e) = settings::save(&app.config) {
+            settings::log_error(&e);
         }
         SetWindowLongPtrW(host, GWLP_USERDATA, 0);
         DestroyWindow(host);

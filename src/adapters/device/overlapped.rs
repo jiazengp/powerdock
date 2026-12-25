@@ -11,14 +11,14 @@ pub(in crate::adapters) struct Reply<'a, F> {
     check: F,
 }
 
-impl<'a, F: Fn() -> Result<(), String>> Reply<'a, F> {
+impl<'a, F: Fn() -> Result<(), ReadError>> Reply<'a, F> {
     pub(in crate::adapters) fn request(
         handle: &'a Handle,
         input: Vec<u8>,
         output: Vec<u8>,
         deadline: Instant,
         check: F,
-    ) -> Result<(Self, usize), String> {
+    ) -> Result<(Self, usize), ReadError> {
         check()?;
         let read = Pending::begin(handle, input, false)?;
         check()?;
@@ -34,7 +34,7 @@ impl<'a, F: Fn() -> Result<(), String>> Reply<'a, F> {
         ))
     }
 
-    pub(in crate::adapters) fn next_frame(&mut self) -> Result<&[u8], String> {
+    pub(in crate::adapters) fn next_frame(&mut self) -> Result<&[u8], ReadError> {
         if !self.read.active {
             (self.check)()?;
             self.read.buffer.fill(0);
@@ -56,11 +56,11 @@ struct Pending<'a> {
     active: bool,
 }
 impl<'a> Pending<'a> {
-    fn begin(handle: &'a Handle, buffer: Vec<u8>, write: bool) -> Result<Self, String> {
+    fn begin(handle: &'a Handle, buffer: Vec<u8>, write: bool) -> Result<Self, ReadError> {
         // SAFETY: CreateEventW takes no pointers here and the returned handle is owned by the Handle guard.
         let event = Handle(unsafe { CreateEventW(null(), 1, 0, null()) });
         if event.0.is_null() {
-            return Err(error("创建 I/O 事件失败"));
+            return Err(io_error("Status076"));
         }
         let mut value = Self {
             handle,
@@ -73,7 +73,7 @@ impl<'a> Pending<'a> {
         Ok(value)
     }
 
-    fn submit(&mut self, write: bool) -> Result<(), String> {
+    fn submit(&mut self, write: bool) -> Result<(), ReadError> {
         debug_assert!(!self.active);
         *self.overlap = OVERLAPPED {
             hEvent: self.event.0,
@@ -99,11 +99,7 @@ impl<'a> Pending<'a> {
                 )
             };
             if success == 0 && GetLastError() != ERROR_IO_PENDING {
-                return Err(error(if write {
-                    "发送电量查询失败"
-                } else {
-                    "启动电量读取失败"
-                }));
+                return Err(io_error(if write { "Status072" } else { "Status073" }));
             }
             self.active = true;
             Ok(())
@@ -113,8 +109,8 @@ impl<'a> Pending<'a> {
     fn wait(
         &mut self,
         deadline: Instant,
-        check: &impl Fn() -> Result<(), String>,
-    ) -> Result<usize, String> {
+        check: &impl Fn() -> Result<(), ReadError>,
+    ) -> Result<usize, ReadError> {
         // SAFETY: the I/O was submitted with this exact OVERLAPPED and buffer, and Drop keeps both alive until completion.
         unsafe {
             loop {
@@ -129,14 +125,14 @@ impl<'a> Pending<'a> {
                         if success == 0 {
                             // A reported incomplete request still owns its buffer.
                             self.active = GetLastError() == ERROR_IO_INCOMPLETE;
-                            return Err(error("读取电量应答失败"));
+                            return Err(io_error("Status074"));
                         }
                         self.active = false;
                         check()?;
                         return Ok(transferred as usize);
                     }
                     WAIT_TIMEOUT => {}
-                    _ => return Err(error("等待 I/O 失败")),
+                    _ => return Err(io_error("Status075")),
                 }
             }
         }

@@ -10,7 +10,9 @@ use windows::Devices::Bluetooth::{
 
 mod bas;
 mod characteristic;
-use crate::battery::{Component, Kind, Reading};
+use crate::adapters::SourcePolicy;
+use crate::battery::{Component, Kind, ReadError, Reading};
+use crate::settings::{Profile, Reader};
 use bas::{aggregate, component_value, cpf, level, status};
 use characteristic::{Characteristic, Service, bytes};
 use std::sync::{Arc, atomic::AtomicBool};
@@ -19,6 +21,10 @@ use windows::{
     core::{GUID, IInspectable},
 };
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+pub(crate) const SOURCE_POLICY: SourcePolicy =
+    SourcePolicy::policy(Reader::BluetoothGatt, &[], &[Profile::Bas11Experimental]);
+
 fn uuid(short: u16) -> GUID {
     GUID::from_u128(((short as u128) << 96) | 0x00000000_0000_1000_8000_00805f9b34fb)
 }
@@ -91,7 +97,7 @@ impl Session {
         wake: Option<Wake>,
         generation: &AtomicU64,
         expected: u64,
-    ) -> Result<Frame, String> {
+    ) -> Result<Frame, ReadError> {
         self.wake = wake;
         if self.invalid.swap(false, Ordering::AcqRel) {
             self.clear();
@@ -109,7 +115,7 @@ impl Session {
         extended: bool,
         generation: &AtomicU64,
         expected: u64,
-    ) -> Result<Frame, String> {
+    ) -> Result<Frame, ReadError> {
         let deadline = Instant::now() + Duration::from_secs(3);
         if self.batteries.is_empty() {
             let (invalid, wake) = (self.invalid.clone(), self.wake.clone());

@@ -19,21 +19,21 @@ pub fn open(
 ) -> Result<Transport, String> {
     if endpoints.is_empty() || endpoints.len() > 2 {
         return Err(
-            "unsupported: HID++ requires one unambiguous short/long collection pair".into(),
+            "unsupported: wireless HID requires one unambiguous short/long collection pair".into(),
         );
     }
     let first = &endpoints[0];
     let mut routes = Vec::new();
     for endpoint in endpoints {
         let route = Route::from_metadata(endpoint)
-            .ok_or("unsupported: unverified HID++ vendor collection")?;
+            .ok_or("unsupported: unverified wireless HID vendor collection")?;
         if routes.contains(&route)
             || endpoint.vendor_id != first.vendor_id
             || endpoint.product_id != first.product_id
             || (endpoints.len() > 1
                 && (first.container.is_none() || endpoint.container != first.container))
         {
-            return Err("unsupported: ambiguous HID++ collection association".into());
+            return Err("unsupported: ambiguous wireless HID collection association".into());
         }
         routes.push(route);
     }
@@ -41,9 +41,9 @@ pub fn open(
     let deadline = deadline.min(Instant::now() + OPEN_FOR);
     let check = |state: &State| {
         if !state.active() || request_generation.load(Ordering::Acquire) != expected {
-            Err("cancelled: HID++ open lease expired".to_owned())
+            Err("cancelled: open lease expired".to_owned())
         } else if Instant::now() >= deadline {
-            Err("timeout: HID++ open deadline".to_owned())
+            Err("timeout: open deadline".to_owned())
         } else {
             Ok(())
         }
@@ -77,7 +77,7 @@ pub fn open(
                     .ok()
                     .filter(|code| code.is_err())
                     .map_or_else(
-                        || "disconnected: Windows HID++ open did not complete".into(),
+                        || "disconnected: Windows HID open did not complete".into(),
                         |code| win_error(windows::core::Error::from_hresult(code)),
                     )
             })
@@ -94,7 +94,9 @@ pub fn open(
             || !declares(&endpoint.device, HidReportType::Input, route)?
             || !declares(&endpoint.device, HidReportType::Output, route)?
         {
-            return Err("unsupported: HID++ descriptor identity or report ID mismatch".into());
+            return Err(
+                "unsupported: wireless HID descriptor identity or report ID mismatch".into(),
+            );
         }
         let report = endpoint
             .device
@@ -108,7 +110,7 @@ pub fn open(
                 .map_err(win_error)? as usize
                 != route.len()
         {
-            return Err("unsupported: HID++ output report length mismatch".into());
+            return Err("unsupported: wireless HID output report length mismatch".into());
         }
         let callback_state = transport.state.clone();
         endpoint.token = Some(

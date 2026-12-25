@@ -1,5 +1,6 @@
 //! Same-executable Windows message transport with bounded waits and payloads.
 use super::{MAX_BYTES, MAX_SNAPSHOT_BYTES, Operation, Request, failure};
+use crate::constants::{HOST_CLASS, HOST_PREVIEW_TITLE, HOST_TITLE};
 use crate::settings::wide;
 use serde_json::Value;
 use std::{
@@ -19,6 +20,38 @@ const TIMEOUT_MS: u32 = 1500;
 
 pub fn is_request_tag(tag: usize) -> bool {
     matches!(tag, REQUEST_TAG | SNAPSHOT_REQUEST_TAG)
+}
+
+pub(crate) fn send_copy_data(
+    target: HWND,
+    sender: HWND,
+    tag: usize,
+    bytes: &[u8],
+    flags: u32,
+    timeout: u32,
+) -> Option<usize> {
+    if target.is_null() {
+        return None;
+    }
+    let data = COPYDATASTRUCT {
+        dwData: tag,
+        cbData: bytes.len() as u32,
+        lpData: bytes.as_ptr().cast_mut().cast(),
+    };
+    let mut result = 0usize;
+    // SAFETY: data points to a local COPYDATASTRUCT whose bytes outlive the synchronous send.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            target,
+            WM_COPYDATA,
+            sender as usize,
+            (&data as *const COPYDATASTRUCT) as isize,
+            flags,
+            timeout,
+            &mut result,
+        )
+    };
+    (sent != 0).then_some(result)
 }
 
 pub fn reply_limit(tag: usize, operation: &Operation) -> usize {
@@ -93,27 +126,14 @@ unsafe extern "system" fn receive(window: HWND, message: u32, wp: WPARAM, lp: LP
     }
 }
 pub(crate) fn call(operation: Operation, preview: bool) -> (Value, i32) {
-    call_with_snapshot_support(operation, preview, true)
-}
-
-#[cfg(test)]
-pub(crate) fn legacy_call(operation: Operation, preview: bool) -> (Value, i32) {
-    call_with_snapshot_support(operation, preview, false)
-}
-
-fn call_with_snapshot_support(
-    operation: Operation,
-    preview: bool,
-    supports_large_reply: bool,
-) -> (Value, i32) {
     // SAFETY: all Win32 buffers are locals that outlive each synchronous call and every opened handle is closed.
     unsafe {
         let host = FindWindowW(
-            wide("PowerDock.Host").as_ptr(),
+            wide(HOST_CLASS).as_ptr(),
             wide(if preview {
-                "PowerDock Preview Host"
+                HOST_PREVIEW_TITLE
             } else {
-                "PowerDock Host"
+                HOST_TITLE
             })
             .as_ptr(),
         );
@@ -135,12 +155,11 @@ fn call_with_snapshot_support(
                 5,
             );
         }
-        let tag =
-            if supports_large_reply && reply_limit(SNAPSHOT_REQUEST_TAG, &operation) > MAX_BYTES {
-                SNAPSHOT_REQUEST_TAG
-            } else {
-                REQUEST_TAG
-            };
+        let tag = if reply_limit(SNAPSHOT_REQUEST_TAG, &operation) > MAX_BYTES {
+            SNAPSHOT_REQUEST_TAG
+        } else {
+            REQUEST_TAG
+        };
         let slot = ReplySlot {
             host,
             limit: reply_limit(tag, &operation),
@@ -188,37 +207,16 @@ fn call_with_snapshot_support(
             command: operation,
         };
         let bytes = serde_json::to_vec(&request).expect("fixed request types serialize");
-        let mut data = COPYDATASTRUCT {
-            dwData: tag,
-            cbData: bytes.len() as u32,
-            lpData: bytes.as_ptr().cast_mut().cast(),
-        };
         // SMTO_BLOCK would deadlock the synchronous response. Only our bounded reply handler runs.
-        let send = |data: &COPYDATASTRUCT| {
-            let mut result = 0;
-            SendMessageTimeoutW(
-                host,
-                WM_COPYDATA,
-                window as usize,
-                (data as *const COPYDATASTRUCT) as isize,
-                SMTO_ABORTIFHUNG,
-                TIMEOUT_MS,
-                &mut result,
-            )
-        };
-        let mut sent = send(&data);
-        if tag == SNAPSHOT_REQUEST_TAG && sent != 0 && slot.value.borrow().is_none() {
-            // An older host can ignore the new request tag. Both operations are read-only.
-            data.dwData = REQUEST_TAG;
-            sent = send(&data);
-        }
+        let sent =
+            send_copy_data(host, window, tag, &bytes, SMTO_ABORTIFHUNG, TIMEOUT_MS).is_some();
         DestroyWindow(window);
         UnregisterClassW(name.as_ptr(), instance);
         if let Some(value) = slot.value.into_inner() {
             let code = if value["ok"] == true { 0 } else { 3 };
             return (value, code);
         }
-        let message = if sent == 0 {
+        let message = if !sent {
             "The host did not answer within the transport timeout"
         } else {
             "The host rejected this protocol version or was busy; retry once"
@@ -235,23 +233,13 @@ pub fn send_reply(client: HWND, host: HWND, value: Value, limit: usize) -> bool 
         )
         .to_string();
     }
-    let data = COPYDATASTRUCT {
-        dwData: REPLY_TAG,
-        cbData: bytes.len() as u32,
-        lpData: bytes.as_ptr().cast_mut().cast(),
-    };
-    let mut result = 0;
-    // SAFETY: data points to a local COPYDATASTRUCT whose bytes outlive the synchronous send.
-    unsafe {
-        SendMessageTimeoutW(
-            client,
-            WM_COPYDATA,
-            host as usize,
-            (&data as *const COPYDATASTRUCT) as isize,
-            SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            200,
-            &mut result,
-        ) != 0
-            && result != 0
-    }
+    send_copy_data(
+        client,
+        host,
+        REPLY_TAG,
+        bytes.as_bytes(),
+        SMTO_ABORTIFHUNG | SMTO_BLOCK,
+        200,
+    )
+    .is_some_and(|result| result != 0)
 }

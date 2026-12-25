@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "HostProtocol.h"
 #include "FrostedBackdrop.h"
 #include <cmath>
 #include <utility>
@@ -14,7 +15,7 @@ namespace winrt::PowerDockUI::implementation
 void MainWindow::ActivateInitial()
 {
     // A tray-only launch keeps the main window hidden. The host supplies the
-    // localized state before requesting the menu through OpenPage.
+    // localized state before requesting the menu through UiPageMessage.
     if (!menuOnly)
         Activate();
     else if (!host)
@@ -101,7 +102,7 @@ void MainWindow::ShowTrayMenu()
                     {
                         if (page < 0)
                         {
-                            current->SendCommand(103);
+                            current->SendCommand(HostProtocol::CommandExit);
                             current->CloseTrayMenu();
                         }
                         else

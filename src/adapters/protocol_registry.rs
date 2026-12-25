@@ -1,7 +1,7 @@
 //! Compiled protocol templates shared by metadata, Agent and native sessions.
-use super::protocol_table::UsageMatch;
+use super::protocol_table::{DescriptorMatch, UsageMatch};
 use super::{device, mchose, steelseries, vendor_status};
-use crate::battery::{Failure, Kind, Power, ReadError, Reading};
+use crate::battery::{Kind, Power, ReadError, Reading};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -111,15 +111,13 @@ impl Template {
 
     pub(crate) fn accepts(self, d: &device::Device) -> bool {
         let spec = self.descriptor();
-        spec.input_bytes.contains(&d.input_bytes)
-            && (spec.output_bytes.is_empty() || spec.output_bytes.contains(&d.output_bytes))
-            && spec
-                .feature_bytes
-                .is_none_or(|length| length == d.feature_bytes)
-            && match spec.usage {
-                UsageMatch::Exact { page, usage } => d.usage_page == page && d.usage == usage,
-                UsageMatch::VendorDefinedNonZero => d.usage_page >= 0xff00 && d.usage != 0,
-            }
+        DescriptorMatch::from_slices(
+            spec.usage,
+            spec.input_bytes,
+            spec.output_bytes,
+            spec.feature_bytes,
+        )
+        .accepts(d)
     }
 
     pub(crate) fn passive(self) -> Option<vendor_status::Protocol> {
@@ -160,12 +158,7 @@ impl Template {
             steelseries::parse(profile, bytes)?
         } else if self == Self::MchoseA7 {
             mchose::a7::parse(bytes)
-                .map_err(|error| match error {
-                    mchose::a7::ParseError::Busy => ReadError::new(Failure::Busy, mchose::a7::BUSY),
-                    mchose::a7::ParseError::Invalid(message) => {
-                        ReadError::new(Failure::InvalidReply, message)
-                    }
-                })?
+                .map_err(ReadError::from)?
                 .map(Into::into)
         } else {
             return Err("unsupported: template is not an Output query".into());

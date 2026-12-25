@@ -7,6 +7,7 @@ mod notifications;
 #[cfg(test)]
 #[path = "ui/tests.rs"]
 mod observation_contract_tests;
+mod protocol;
 mod snapshot;
 mod startup;
 mod tray;
@@ -24,6 +25,7 @@ use crate::{
     settings::{self, Settings, wide},
     updates,
 };
+use protocol::*;
 use std::{
     cell::{Cell, RefCell, UnsafeCell},
     mem::{size_of, zeroed},
@@ -47,20 +49,6 @@ use windows_sys::{
     },
     core::GUID,
 };
-const WM_RESULT: u32 = WM_APP + 1;
-const WM_TRAY: u32 = WM_APP + 2;
-const WM_RESCAN: u32 = WM_APP + 5;
-const WM_OPEN: u32 = WM_APP + 6;
-const WM_UI_REGISTER: u32 = WM_APP + 7;
-const WM_UI_CLOSED: u32 = WM_APP + 8;
-const WM_UI_PAGE: u32 = WM_APP + 9;
-const REFRESH: u16 = 101;
-const EXIT: u16 = 103;
-const STARTUP: u16 = 104;
-const TEST_NOTICE: u16 = 105;
-const SETTINGS: u16 = 102;
-const CONFIG_THRESHOLD: u16 = 200;
-const CONFIG_INTERVAL: u16 = 300;
 const TIMER_STALE: usize = 1;
 const TIMER_EXIT: usize = 2;
 const TIMER_UPDATE: usize = 3;
@@ -84,7 +72,7 @@ struct App {
     busy: bool,
     dark: bool,
     demo: bool,
-    window_mode: bool,
+    preview_theme: Option<String>,
     headless: bool,
     generation: Arc<AtomicU64>,
     latest: Arc<Mutex<Option<Snapshot>>>,
@@ -93,6 +81,7 @@ struct App {
     last_manual: Option<Instant>,
     dpi: u32,
     child: Option<Child>,
+    compact_ui: bool,
     ui: HWND,
     page: u8,
     updates: updates::Controller,
@@ -232,13 +221,16 @@ impl App {
                         .controls
                         .accepts(&sample.id, sample.session, sample.reader_epoch)
                 {
-                    sample.result = Err(ReadError::new(
+                    sample.result = Err(ReadError::from_status(
                         Failure::Cancelled,
-                        "读取器配置已变更，等待新读数",
+                        "ReaderConfigChanged",
                     ));
                 }
                 if !self.config.providers.source(sample.source) {
-                    sample.result = Err(ReadError::new(Failure::Unsupported, "电量读取器已关闭"));
+                    sample.result = Err(ReadError::from_status(
+                        Failure::Unsupported,
+                        "ReaderDisabled",
+                    ));
                 }
             }
             let identities = crate::identity::reconcile(
@@ -302,9 +294,9 @@ impl App {
             if self.devices.is_empty() {
                 self.error = Some(snapshot.error.unwrap_or_else(|| {
                     if self.busy {
-                        "正在查询系统设备电量…".into()
+                        i18n::text("Status020")
                     } else {
-                        "未找到支持的设备，请检查连接和读取器设置".into()
+                        i18n::text("Status039")
                     }
                 }));
             }
@@ -321,52 +313,50 @@ impl App {
             .or_else(|| {
                 battery::lowest_level(&self.devices, self.selected.as_deref(), settings::now())
             });
-        let current = self
-            .devices
-            .iter()
-            .find(|d| Some(&d.id) == self.selected.as_ref());
-        self.last = current.and_then(|d| d.last.clone());
-        self.error = current.and_then(|d| d.error.as_ref().map(|error| error.message().to_owned()));
-        if current.is_none() {
-            self.error = Some("没有有效的电量读数：未知、离线和过期数据已排除".into());
+        let current = self.selected_device().map(|device| {
+            (
+                device.last.clone(),
+                device.error.as_ref().map(ReadError::localized),
+            )
+        });
+        let selected_missing = current.is_none();
+        self.last = current.as_ref().and_then(|(last, _)| last.clone());
+        self.error = current.and_then(|(_, error)| error);
+        if selected_missing {
+            self.error = Some(i18n::text("Status038"));
         }
+    }
+    fn selected_device(&self) -> Option<&Tracked> {
+        let id = self.selected.as_deref()?;
+        self.devices.iter().find(|device| device.id == id)
     }
     fn kind(&self) -> Kind {
         self.last.as_ref().map_or(Kind::Other, |(r, _)| r.kind)
     }
-    fn device_name(&self) -> &str {
-        self.devices
-            .iter()
-            .find(|d| Some(&d.id) == self.selected.as_ref())
-            .map_or(
-                if self.demo {
-                    "无线鼠标"
-                } else {
-                    "PowerDock"
-                },
-                |d| d.name.as_str(),
-            )
+    fn device_name(&self) -> String {
+        self.selected_device().map_or(
+            if self.demo {
+                i18n::text("PreviewMouse")
+            } else {
+                "PowerDock".into()
+            },
+            |d| d.name.clone(),
+        )
     }
     fn source(&self) -> Source {
-        self.devices
-            .iter()
-            .find(|d| Some(&d.id) == self.selected.as_ref())
-            .map_or(Source::Unknown, |d| d.source)
+        self.selected_device()
+            .map_or(Source::Unknown, |device| device.source)
     }
     fn fresh(&self) -> bool {
-        self.devices
-            .iter()
-            .find(|d| Some(&d.id) == self.selected.as_ref())
-            .is_some_and(|d| {
-                d.reading(settings::now())
-                    .and_then(Reading::percent)
-                    .is_some()
-            })
+        self.selected_device().is_some_and(|device| {
+            device
+                .reading(settings::now())
+                .and_then(Reading::percent)
+                .is_some()
+        })
     }
     fn number(&self) -> String {
-        self.devices
-            .iter()
-            .find(|d| Some(&d.id) == self.selected.as_ref())
+        self.selected_device()
             .and_then(|d| d.reading(settings::now()))
             .map_or_else(
                 || "--".into(),
@@ -378,29 +368,27 @@ impl App {
     }
     fn status(&self) -> String {
         if self.demo {
-            return "预览模式 · 模拟数据".into();
+            return i18n::text("PreviewStatus");
         }
         if let Some(error) = &self.error {
             return error.clone();
         }
         if let Some((r, _)) = &self.last {
             if !self
-                .devices
-                .iter()
-                .find(|d| Some(&d.id) == self.selected.as_ref())
+                .selected_device()
                 .is_some_and(|d| d.reading(settings::now()).is_some())
             {
-                return "电量读数已过期，请刷新".into();
+                return i18n::text("Status037");
             }
-            return format!("{} · {}", r.state(), self.source().label());
+            return format!("{} · {}", i18n::power(r.power), i18n::source(self.source()));
         }
-        "正在查询鼠标电量…".into()
+        i18n::text("Status021")
     }
     fn save(&mut self) {
         if !self.demo
             && let Err(e) = settings::save(&self.config)
         {
-            self.notice_error = Some(format!("设置未能保存：{e}"));
+            self.notice_error = Some(rust_i18n::t!("SettingsSaveFailed", error = e).into_owned());
             settings::log_error(&e);
         }
     }
@@ -409,11 +397,11 @@ impl App {
         // SAFETY: ShellExecuteW receives temporary wide strings and the app-owned host window handle.
         unsafe {
             match id {
-                106 | 107 => {
+                DIAGNOSTICS_LOGS | DIAGNOSTICS_EXPORT => {
                     if self.demo {
                         return;
                     }
-                    let result = if id == 106 {
+                    let result = if id == DIAGNOSTICS_LOGS {
                         std::fs::create_dir_all(crate::diagnostics::root())
                             .map(|_| crate::diagnostics::root())
                             .map_err(|e| e.to_string())
@@ -439,81 +427,27 @@ impl App {
                         }
                     }
                 }
-                700 | 701 => {
+                UPDATE_CHECK | UPDATE_DOWNLOAD => {
                     let _ = self.agent_command(agent::Operation::UpdateCheck {
-                        download: id == 701,
+                        download: id == UPDATE_DOWNLOAD,
                     });
                 }
-                702 => {
+                UPDATE_APPLY => {
                     let _ = self.agent_command(agent::Operation::UpdateApply {});
                 }
 
                 REFRESH => {
                     self.refresh(false);
                 }
-                SETTINGS => self.open_ui(1),
                 EXIT => {
                     PostQuitMessage(0);
-                }
-                STARTUP => {
-                    if let Err(e) = set_startup(!startup_enabled()) {
-                        self.notice_error = Some(e.clone());
-                        settings::log_error(&e);
-                    }
                 }
                 TEST_NOTICE => {
                     let _ = self.agent_command(agent::Operation::NotificationTest {});
                 }
-                600..=602 | 610..=611 => {
-                    let sort_by = match id {
-                        600 => Some(settings::SortBy::Battery),
-                        601 => Some(settings::SortBy::Type),
-                        602 => Some(settings::SortBy::Charging),
-                        _ => None,
-                    };
-                    let sort_order = match id {
-                        610 => Some(settings::SortOrder::Asc),
-                        611 => Some(settings::SortOrder::Desc),
-                        _ => None,
-                    };
-                    let result = self.agent_command(agent::Operation::SettingsSet {
-                        threshold: None,
-                        interval_secs: None,
-                        startup: None,
-                        sort_by,
-                        sort_order,
-                    });
-                    if result["ok"] != true {
-                        self.notice_error = Some("无法保存排序设置，请重试。".into());
-                    }
-                }
-                CONFIG_THRESHOLD..CONFIG_INTERVAL => {
-                    let threshold = (id - CONFIG_THRESHOLD) as u8;
-                    if settings::ALERT_THRESHOLDS.contains(&threshold) {
-                        self.set_monitor_setting(Some(threshold), None);
-                    }
-                }
-                CONFIG_INTERVAL..=420 => {
-                    let interval = u64::from(id - CONFIG_INTERVAL);
-                    if settings::POLL_INTERVALS.contains(&interval) {
-                        self.set_monitor_setting(None, Some(interval));
-                    }
-                }
                 _ => {}
             }
             self.publish_state();
-        }
-    }
-    fn set_monitor_setting(&mut self, threshold: Option<u8>, interval_secs: Option<u64>) {
-        let result = self.agent_command(agent::Operation::SettingsSet {
-            threshold,
-            interval_secs,
-            startup: None,
-            sort_by: None,
-            sort_order: None,
-        });
-        if let Some(error) = result["error"]["message"].as_str() {
-            self.notice_error = Some(error.into());
         }
     }
 }

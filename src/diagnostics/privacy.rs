@@ -74,6 +74,8 @@ pub fn snapshot(mut state: Value) -> Value {
                             "fresh",
                             "freshness",
                             "source_cache",
+                            "observed_at",
+                            "tone",
                             "source",
                             "connection",
                             "evidence_scope",

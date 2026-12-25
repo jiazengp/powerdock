@@ -1,7 +1,9 @@
 #include "pch.h"
 #include "CommandLine.h"
 #include "Diagnostics.h"
+#include "HostProtocol.h"
 #include "MainWindow.xaml.h"
+#include "SettingsCatalog.h"
 #include <cstdio>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
 #include <winrt/Microsoft.UI.Xaml.Automation.Provider.h>
@@ -17,12 +19,19 @@ namespace winrt::PowerDockUI::implementation
 {
 namespace
 {
-constexpr UINT RegisterUi = WM_APP + 7, UnregisterUi = WM_APP + 8, OpenPage = WM_APP + 9;
+IInspectable LookupResource(ResourceDictionary const &dictionary, hstring const &key)
+{
+    if (auto value = dictionary.TryLookup(box_value(key)))
+        return value;
+    for (auto const &merged : dictionary.MergedDictionaries())
+        if (auto value = LookupResource(merged, key))
+            return value;
+    return nullptr;
 }
+} // namespace
 MainWindow::MainWindow()
 {
-    InitializeComponent();
-    const auto commandLine = CommandLine::Parse();
+    const auto &commandLine = CommandLine::Current();
     host = commandLine.host;
     parentPid = commandLine.parentPid;
     anchor = commandLine.anchor;
@@ -37,6 +46,7 @@ MainWindow::MainWindow()
     smokeNavigation = commandLine.smokeNavigation;
     smokeCharging = commandLine.smokeCharging;
     smokeCompact = commandLine.smokeCompact;
+    lightweight = compactOnly && !smokeCompact;
     auto previewTheme = ElementTheme::Default;
     if (commandLine.theme == CommandLine::Theme::Light)
         previewTheme = ElementTheme::Light;
@@ -45,6 +55,31 @@ MainWindow::MainWindow()
     if (!host)
         preview = true;
     smokeUpdates = preview && commandLine.smokeUpdates;
+    InitializeResources();
+    if (lightweight)
+    {
+        // shortcut: suppress the generated x:Class loader; split out a compact Window if this path
+        // grows.
+        _contentLoaded = true;
+        InitializeCompactComponent(previewTheme);
+    }
+    else
+        InitializeFullComponent(previewTheme);
+    InitializeLifecycle();
+}
+void MainWindow::InitializeResources()
+{
+    resourceManager = Microsoft::Windows::ApplicationModel::Resources::ResourceManager{
+        Microsoft::Windows::ApplicationModel::Resources::ResourceLoader::
+            GetDefaultResourceFilePath()};
+    resources = resourceManager.MainResourceMap().GetSubtree(L"Resources");
+    resourceContext = resourceManager.CreateResourceContext();
+    locale = (GetUserDefaultUILanguage() & 0x3ff) == 4 ? L"zh-CN" : L"en-US";
+    resourceContext.QualifierValues().Insert(L"Language", locale);
+}
+void MainWindow::InitializeFullComponent(ElementTheme previewTheme)
+{
+    InitializeComponent();
     Window window = *this;
     window.as<IWindowNative>()->get_WindowHandle(&hwnd);
     AppWindow().TitleBar().PreferredTheme(
@@ -57,7 +92,6 @@ MainWindow::MainWindow()
                                                   ? Microsoft::UI::Windowing::TitleBarTheme::Dark
                                                   : Microsoft::UI::Windowing::TitleBarTheme::Light);
     }
-    SetWindowSubclass(hwnd, Subclass, 1, reinterpret_cast<DWORD_PTR>(this));
     // Configure the existing presenter before extending XAML into the title bar.
     // Replacing it afterwards can restore non-client frame defaults.
     auto presenter = AppWindow().Presenter().as<Microsoft::UI::Windowing::OverlappedPresenter>();
@@ -68,13 +102,6 @@ MainWindow::MainWindow()
     SetTitleBar(AppTitleBar());
     AppWindow().TitleBar().PreferredHeightOption(
         Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
-    resourceManager = Microsoft::Windows::ApplicationModel::Resources::ResourceManager{
-        Microsoft::Windows::ApplicationModel::Resources::ResourceLoader::
-            GetDefaultResourceFilePath()};
-    resources = resourceManager.MainResourceMap().GetSubtree(L"Resources");
-    resourceContext = resourceManager.CreateResourceContext();
-    locale = (GetUserDefaultUILanguage() & 0x3ff) == 4 ? L"zh-CN" : L"en-US";
-    resourceContext.QualifierValues().Insert(L"Language", locale);
     ApplyLabels();
     // Keep the named pages alive and reuse them through native content transitions.
     const auto battery = BatteryPage();
@@ -115,19 +142,10 @@ MainWindow::MainWindow()
         std::filesystem::path{modulePath.data()}.parent_path() / L"Assets" / L"PowerDock.ico";
     AppWindow().SetTitleBarIcon(iconPath.wstring());
     AppWindow().SetTaskbarIcon(iconPath.wstring());
-    Root().ActualThemeChanged([weak = get_weak()](auto const &, auto const &) {
-        if (auto self = weak.get())
-        {
-            self->ApplyFrameTheme();
-            self->RefreshTrayFlyout();
-        }
-    });
     frameReady = true;
     ApplyFrameTheme();
     PlaceWindow();
     ShowPage(settingsPage);
-    ThresholdChoice().SelectedIndex(2);
-    IntervalChoice().SelectedIndex(1);
     updating = false;
     if (frameProbe && preview)
     {
@@ -167,7 +185,7 @@ MainWindow::MainWindow()
         Root().KeyboardAccelerators().Append(value);
     };
     accelerator(Windows::System::VirtualKey::F5, Windows::System::VirtualKeyModifiers::None,
-                [](auto &self) { self.SendCommand(101); });
+                [](auto &self) { self.SendCommand(HostProtocol::CommandRefresh); });
     accelerator(Windows::System::VirtualKey::F1, Windows::System::VirtualKeyModifiers::None,
                 [](auto &self) { self.NavigatePage(2); });
     accelerator(static_cast<Windows::System::VirtualKey>(VK_OEM_COMMA),
@@ -180,6 +198,38 @@ MainWindow::MainWindow()
         {
             e.Handled(true);
             self->Close();
+        }
+    });
+}
+void MainWindow::InitializeCompactComponent(ElementTheme previewTheme)
+{
+    Root(Grid{});
+    ResourceDictionary compactResources;
+    Application::LoadComponent(compactResources,
+                               Windows::Foundation::Uri{L"ms-appx:///CompactResources.xaml"},
+                               Controls::Primitives::ComponentResourceLocation::Application);
+    Root().Resources().MergedDictionaries().Append(compactResources);
+    Content(Root());
+    Window window = *this;
+    window.as<IWindowNative>()->get_WindowHandle(&hwnd);
+    AppWindow().TitleBar().PreferredTheme(
+        Microsoft::UI::Windowing::TitleBarTheme::UseDefaultAppMode);
+    AppWindow().IsShownInSwitchers(false);
+    if (preview && previewTheme != ElementTheme::Default)
+        Root().RequestedTheme(previewTheme);
+    const auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW);
+    Title(Text(L"AppName"));
+    updating = false;
+}
+void MainWindow::InitializeLifecycle()
+{
+    SetWindowSubclass(hwnd, Subclass, 1, reinterpret_cast<DWORD_PTR>(this));
+    Root().ActualThemeChanged([weak = get_weak()](auto const &, auto const &) {
+        if (auto self = weak.get())
+        {
+            self->ApplyFrameTheme();
+            self->RefreshTrayFlyout();
         }
     });
     Closed([weak = get_weak()](auto const &, auto const &) {
@@ -199,12 +249,13 @@ MainWindow::MainWindow()
             if (self->timer)
                 self->timer.Stop();
             if (self->host)
-                PostMessageW(self->host, UnregisterUi, reinterpret_cast<WPARAM>(self->hwnd), 0);
+                PostMessageW(self->host, HostProtocol::UiClosedMessage,
+                             reinterpret_cast<WPARAM>(self->hwnd), 0);
             Application::Current().Exit();
         }
     });
     timer = DispatcherTimer();
-    timer.Interval(std::chrono::milliseconds(500));
+    UpdateTimerCadence();
     timer.Tick([weak = get_weak()](auto const &, auto const &) {
         if (auto self = weak.get(); self && !self->closed)
         {
@@ -226,6 +277,11 @@ MainWindow::MainWindow()
             if (self->smokeNavigation)
             {
                 self->AdvanceNavigationSmoke();
+                return;
+            }
+            if (self->smokeTest && self->lightweight)
+            {
+                self->AdvanceLightweightSmoke();
                 return;
             }
             if (self->smokeTest && ++self->smokeTicks >= 4)
@@ -252,11 +308,24 @@ MainWindow::MainWindow()
             self->hasActivated = true;
             self->ApplyFrameTheme();
             if (self->host && self->ParentAlive())
-                PostMessageW(self->host, RegisterUi, reinterpret_cast<WPARAM>(self->hwnd), 0);
+                PostMessageW(self->host, HostProtocol::UiRegisterMessage,
+                             reinterpret_cast<WPARAM>(self->hwnd), 0);
         }
     });
     if (host && ParentAlive())
-        PostMessageW(host, RegisterUi, reinterpret_cast<WPARAM>(hwnd), 0);
+        PostMessageW(host, HostProtocol::UiRegisterMessage, reinterpret_cast<WPARAM>(hwnd), 0);
+}
+IInspectable MainWindow::Resource(hstring const &key)
+{
+    return LookupResource(Root().Resources(), key);
+}
+void MainWindow::ApplyContentTheme(hstring const &theme)
+{
+    const auto requested = theme == L"light"  ? ElementTheme::Light
+                           : theme == L"dark" ? ElementTheme::Dark
+                                              : ElementTheme::Default;
+    if (Root().RequestedTheme() != requested)
+        Root().RequestedTheme(requested);
 }
 MainWindow::~MainWindow()
 {
@@ -276,7 +345,7 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
         self->hwnd = nullptr;
         return DefSubclassProc(window, message, wp, lp);
     }
-    if (self->closed && (message == WM_COPYDATA || message == OpenPage))
+    if (self->closed && (message == WM_COPYDATA || message == HostProtocol::UiPageMessage))
         return FALSE;
     if ((message == WM_STYLECHANGED && static_cast<int>(wp) == GWL_STYLE) || message == WM_SIZE)
     {
@@ -319,7 +388,7 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
         }
         return FALSE;
     }
-    if (message == OpenPage)
+    if (message == HostProtocol::UiPageMessage)
     {
         if (wp == 2)
             self->ShowTrayMenu();
@@ -346,7 +415,7 @@ LRESULT CALLBACK MainWindow::Subclass(HWND window, UINT message, WPARAM wp, LPAR
 }
 void MainWindow::RefreshClick(IInspectable const &, RoutedEventArgs const &)
 {
-    SendCommand(101);
+    SendCommand(HostProtocol::CommandRefresh);
 }
 void MainWindow::SettingsClick(IInspectable const &, RoutedEventArgs const &)
 {
@@ -359,40 +428,53 @@ void MainWindow::BackClick(IInspectable const &, RoutedEventArgs const &)
 
 void MainWindow::TestNotificationClick(IInspectable const &, RoutedEventArgs const &)
 {
-    SendCommand(105);
+    SendCommand(HostProtocol::CommandTestNotice);
 }
 
 void MainWindow::ThresholdChanged(IInspectable const &, SelectionChangedEventArgs const &)
 {
     if (!updating)
     {
-        constexpr std::array<WORD, 4> ids{200, 210, 220, 230};
         int selected = ThresholdChoice().SelectedIndex();
-        if (selected >= 0 && selected < 4)
-            SendCommand(ids[selected]);
+        if (selected >= 0 &&
+            static_cast<size_t>(selected) < SettingsCatalog::AlertThresholds.size())
+            PatchSettings({{L"threshold", JsonValue::CreateNumberValue(
+                                              SettingsCatalog::AlertThresholds[selected])}});
     }
 }
 void MainWindow::IntervalChanged(IInspectable const &, SelectionChangedEventArgs const &)
 {
     if (!updating)
     {
-        constexpr std::array<WORD, 3> ids{330, 360, 420};
         int selected = IntervalChoice().SelectedIndex();
-        if (selected >= 0 && selected < 3)
-            SendCommand(ids[selected]);
+        if (selected >= 0 && static_cast<size_t>(selected) < SettingsCatalog::PollIntervals.size())
+            PatchSettings({{L"interval_secs", JsonValue::CreateNumberValue(
+                                                  SettingsCatalog::PollIntervals[selected])}});
     }
 }
 void MainWindow::StartupChanged(IInspectable const &, RoutedEventArgs const &)
 {
     if (!updating)
-        SendCommand(104);
+        PatchSettings({{L"startup", JsonValue::CreateBooleanValue(StartupSwitch().IsOn())}});
 }
 void MainWindow::SortClick(IInspectable const &sender, RoutedEventArgs const &)
 {
     if (!updating)
     {
         const auto tag = unbox_value<hstring>(sender.as<RadioMenuFlyoutItem>().Tag());
-        SendCommand(static_cast<WORD>(std::wcstoul(tag.c_str(), nullptr, 10)));
+        const auto &key =
+            tag == L"battery" || tag == L"type" || tag == L"charging" ? L"sort_by" : L"sort_order";
+        PatchSettings({{key, JsonValue::CreateStringValue(tag)}});
     }
+}
+bool MainWindow::PatchSettings(std::initializer_list<std::pair<std::wstring, IJsonValue>> values)
+{
+    if (updating || preview || !ParentAlive())
+        return false;
+    JsonObject operation;
+    operation.Insert(L"operation", JsonValue::CreateStringValue(L"settings_set"));
+    for (auto const &[name, value] : values)
+        operation.Insert(name, value);
+    return SendOperation(operation, HostProtocol::PreferencePatch, 200).value_or(0) == 1;
 }
 } // namespace winrt::PowerDockUI::implementation

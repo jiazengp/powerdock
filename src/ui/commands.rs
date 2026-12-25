@@ -61,7 +61,10 @@ impl App {
                             .is_some_and(|ids| ids.contains(id))
                 })
             {
-                d.error = Some("电量读取器已关闭".into());
+                d.error = Some(ReadError::from_status(
+                    Failure::Unsupported,
+                    "ReaderDisabled",
+                ));
                 self.notice_queue.remove(&d.id);
             }
         }

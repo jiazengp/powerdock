@@ -23,7 +23,7 @@ foreach($theme in @('light','dark')){
     $notificationBody='Mouse · 15% / 设备低电量。请连接充电。'
     if($page -eq 'notification' -and $position -eq 'bottom-right'){
         $notificationTitle='PowerDock · 多设备低电量提醒 / Low battery'
-        $notificationBody='MCHOSE A7 V3 Pro · 15%。请连接充电。MOMENTUM 4 Wireless headphones · 10%. Connect your devices to power. 长设备名称和中英文文案应自动换行。'
+        $notificationBody='Long Device Name · 15%。请连接充电。Very Long Wireless Headphones Name · 10%. Connect your devices to power. 长设备名称和中英文文案应自动换行。'
     }
     if ($scenario.Transparency -eq 100) {
         $notificationTitle = 'PowerDock · 全透明背景测试'
@@ -46,6 +46,10 @@ foreach($theme in @('light','dark')){
     $output=$command.Output
     if($page -eq 'notification'){Write-Output ($output.Trim())}
     if($output -notmatch 'WinUI (startup|navigation|charging|compact|updates|notification) passed'){throw "WinUI $theme $page startup failed: $output $($command.Error)"}
+    if($page -eq 'compact'){
+        $lightweight=Invoke-NativeCommand -FilePath ([IO.Path]::GetFullPath($Executable)) -Arguments @('--preview','--smoke-test','--theme',$theme,'--page','compact') -TimeoutSeconds 15 -Name "WinUI $theme lightweight compact"
+        if($lightweight.Output -notmatch 'WinUI compact lightweight passed'){throw "WinUI $theme lightweight compact failed: $($lightweight.Output) $($lightweight.Error)"}
+    }
     if($page -eq 'notification' -and $scenario.Transparency -eq 100 -and $output -notmatch 'Numbered icon backing: alpha=255'){
         throw 'Fully transparent notification lost the numbered icon backing.'
     }

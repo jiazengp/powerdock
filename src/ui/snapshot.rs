@@ -14,21 +14,22 @@ impl App {
     }
     pub(super) fn reminder_state(&self, id: &str, device: Option<&Tracked>) -> serde_json::Value {
         let configured = self.config.device_thresholds.get(id).copied();
-        let note = match device {
-            _ if !self.identity_ready(id) => "设备目录不可用，提醒已暂停",
-            Some(d) if d.source == Source::Windows => "系统缓存电量不触发提醒",
+        let note_key = match device {
+            _ if !self.identity_ready(id) => "IdentityUnavailable",
+            Some(d) if d.source == Source::Windows => "Status006",
             Some(d)
                 if d.reading(settings::now())
                     .is_some_and(|r| r.power == battery::Power::Unknown) =>
             {
-                "充电状态未知，暂不提醒"
+                "Status005"
             }
-            Some(d) if !d.visible(settings::now()) => "设备当前未确认连接",
-            None => "设备当前未连接",
+            Some(d) if !d.visible(settings::now()) => "Status007",
+            None => "Status008",
             _ => "",
         };
         serde_json::json!({"id":id, "threshold":configured, "inherits_global":configured.is_none(),
-            "effective_threshold":self.config.threshold_for(id), "note":if !self.identity_ready(id) {i18n::text("IdentityUnavailable")} else {i18n::status(note)}})
+            "effective_threshold":self.config.threshold_for(id),
+            "note":if note_key.is_empty() {String::new()} else {i18n::text(note_key)}})
     }
     pub(super) fn catalog_snapshot(&self) -> Vec<monitor::Candidate> {
         let mut catalog = if self.demo {
@@ -136,24 +137,29 @@ impl App {
                         || (d.visible(now) && !windows_cache_has_unknown_reading(d, now)))
             })
             .map(|d| {
-                let available = d.reading(now).and_then(Reading::percent).is_some();
-                let percent = d.last_known(now).and_then(Reading::percent);
-                let description = d.error.as_ref().map(|error| error.message().to_owned()).unwrap_or_else(|| {
+                let description = d.error.as_ref().map(ReadError::localized).unwrap_or_else(|| {
                     if self.demo {
-                        "模拟数据 · 已连接".into()
+                        format!("{} · {}", i18n::text("Status015"), i18n::text("Status000"))
                     } else {
                         d.last.as_ref().map_or_else(
-                            || "等待连接状态".into(),
+                            || i18n::text("Status018"),
                             |(r, _)| {
+                                let cached = if d.source == Source::Windows {
+                                    format!(" · {}", i18n::text("Status023"))
+                                } else {
+                                    String::new()
+                                };
                                 format!(
                                     "{} · {}{}",
-                                    if d.source == Source::MchoseKeyboard {"接收器电量应答"}else{"已连接"},
-                                    r.state(),
-                                    if d.source == Source::Windows {
-                                        " · 缓存"
-                                    } else {
-                                        ""
-                                    }
+                                    i18n::text(
+                                        if d.evidence_scope == battery::EvidenceScope::Receiver {
+                                            "Status009"
+                                        } else {
+                                            "Status000"
+                                        }
+                                    ),
+                                    i18n::power(r.power),
+                                    cached
                                 )
                             },
                         )
@@ -162,21 +168,12 @@ impl App {
                 serde_json::json!({
                     "id": d.id,
                     "name": d.name.chars().take(48).collect::<String>(),
-                    "source": i18n::status(d.source.label()),
+                    "source": i18n::source(d.source),
                     "kind": d.detected_kind(),
                     "display_kind": self.display_kind(d),
                     "kind_settings": self.device_kind_state(d, now),
-                    "percent": percent,
                     "battery": d.presentation(now),
-                    "available": available,
-                    "power": d.reading(now).filter(|_| d.source != Source::Windows).map(|r| if r.power == battery::Power::Inactive { battery::Power::Unknown } else { r.power }),
-                    "battery_tone": d.battery_tone(now),
                     "reminder": self.reminder_state(&d.id, Some(d)),
-                    "connected": d.connection,
-                    "observed_at": d.last.as_ref().map(|(_,at)| *at),
-                    "status_observed_at": d.observed_at,
-                    "measurement_at": null,
-                    "source_cache": d.source == Source::Windows,
                     "error_code":d.error.as_ref().and_then(ReadError::reported_code),
                     "reader": settings::Reader::for_source(d.source).map(|reader| reader.id()).unwrap_or(if d.source == Source::Preview { "preview" } else { "none" }),
                     "state": i18n::status(&description).chars().take(192).collect::<String>()

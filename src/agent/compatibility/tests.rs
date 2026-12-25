@@ -156,16 +156,19 @@ fn standard_descriptor_failures_are_separate_from_missing_fields_and_policy() {
         (Ok(Some(false)), "input_only_or_ambiguous_fields"),
         (Ok(Some(true)), "experimental_opt_in_required"),
         (
-            Err("access_denied: private-device-path".into()),
+            Err(ReadError::new(Failure::AccessDenied, "private-device-path")),
             "access_denied",
         ),
-        (Err("busy: private-device-path".into()), "busy"),
         (
-            Err("disconnected: private-device-path".into()),
+            Err(ReadError::new(Failure::Busy, "private-device-path")),
+            "busy",
+        ),
+        (
+            Err(ReadError::new(Failure::Disconnected, "private-device-path")),
             "disconnected",
         ),
         (
-            Err("unsupported: private-device-path".into()),
+            Err(ReadError::new(Failure::Unsupported, "private-device-path")),
             "descriptor_unavailable",
         ),
     ] {
@@ -243,7 +246,7 @@ fn hidpp_receiver_pause_and_ambiguous_routes_use_real_grouping() {
 }
 
 #[test]
-fn inventory_redacts_identifiers_and_keeps_legacy_fields_without_claiming_reads() {
+fn inventory_redacts_identifiers_without_claiming_reads() {
     let report = inventory_with(
         &[mouse(0x4031, true)],
         reply(ProviderPreferences::default()),

@@ -17,6 +17,8 @@ mod tests;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
+use crate::i18n;
+
 pub const FRESH_FOR: Duration = Duration::from_secs(300);
 
 /// Protocol levels stay levels. Estimates never participate in percentage comparisons.
@@ -134,6 +136,8 @@ impl Kind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// Stable acquisition IDs. Variants may name a protocol family; presentation
+/// and policy mapping live outside this model.
 pub enum Source {
     LogitechHidpp,
     HidStandard,
@@ -153,26 +157,20 @@ pub enum Source {
     VendorHidStatus,
     LocalHid,
 }
-impl Source {
-    pub fn label(self) -> &'static str {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EvidenceScope {
+    Device,
+    Endpoint,
+    Receiver,
+    OsProfile,
+}
+impl EvidenceScope {
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::SteelSeries => "SteelSeries 电量 · 实验性",
-            Self::VendorHidStatus => "HID 状态电量（实验性）",
-            Self::LocalHid => "本地 HID 电量（实验性）",
-            Self::LogitechHidpp => "Logitech HID++ 电量",
-            Self::HidStandard => "标准 HID 电量",
-            Self::Wgi => "Windows 控制器电量",
-            Self::XInput => "XInput 控制器电量",
-            Self::Mchose => "MCHOSE · 2.4G",
-            Self::MchoseUsb => "MCHOSE · USB",
-            Self::MchoseKeyboard => "MCHOSE 键盘 · 2.4G",
-            Self::MchoseKeyboardUsb => "键盘 · USB 直读",
-            Self::Sennheiser => "Sennheiser · 蓝牙直读",
-            Self::BluetoothGatt => "蓝牙标准电量 · 直读",
-            Self::Windows => "Windows 系统电量",
-            Self::Preview => "模拟数据",
-            Self::Detected => "USB 接收器 · 暂不支持",
-            Self::Unknown => "等待有效读数",
+            Self::Device => "device",
+            Self::Endpoint => "endpoint",
+            Self::Receiver => "receiver",
+            Self::OsProfile => "os_profile",
         }
     }
 }
@@ -184,7 +182,6 @@ pub enum Power {
     Unknown,
     Inactive,
 }
-
 /// Visual state is independent of notification thresholds. Cached values are neutral.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -221,21 +218,14 @@ impl Reading {
     pub fn discharging(&self) -> bool {
         self.connected && self.power == Power::Battery
     }
-    pub fn state(&self) -> &'static str {
-        match self.power {
-            Power::Battery => "电池供电",
-            Power::Charging => "正在充电",
-            Power::Full => "充电完成",
-            Power::Unknown => "充电状态未知",
-            Power::Inactive => "未活跃放电",
-        }
-    }
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Sample {
     pub id: String,
     pub name: String,
     pub source: Source,
+    #[serde(skip)]
+    pub evidence_scope: EvidenceScope,
     pub kind: Kind,
     pub connection: Option<bool>,
     pub at: u64,
@@ -313,10 +303,25 @@ pub fn key(namespace: &str, value: &str) -> String {
 
 pub fn preview_devices() -> Vec<Tracked> {
     [
-        ("demo-mouse", "无线鼠标", 43, Kind::Mouse),
-        ("demo-keyboard", "蓝牙键盘", 68, Kind::Keyboard),
-        ("demo-headset", "蓝牙耳机", 18, Kind::Headset),
-        ("demo-gamepad", "蓝牙手柄", 55, Kind::Gamepad),
+        ("demo-mouse", i18n::text("PreviewMouse"), 43, Kind::Mouse),
+        (
+            "demo-keyboard",
+            i18n::text("PreviewKeyboard"),
+            68,
+            Kind::Keyboard,
+        ),
+        (
+            "demo-headset",
+            i18n::text("PreviewHeadset"),
+            18,
+            Kind::Headset,
+        ),
+        (
+            "demo-gamepad",
+            i18n::text("PreviewGamepad"),
+            55,
+            Kind::Gamepad,
+        ),
     ]
     .into_iter()
     .map(|(id, name, percent, kind)| {
@@ -324,8 +329,9 @@ pub fn preview_devices() -> Vec<Tracked> {
             Sample {
                 connection: None,
                 id: id.into(),
-                name: name.into(),
+                name,
                 source: Source::Preview,
+                evidence_scope: EvidenceScope::Device,
                 kind,
                 at: crate::settings::now(),
                 clock: std::time::Instant::now(),

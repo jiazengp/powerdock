@@ -12,7 +12,9 @@ pub use discovery::enumerate_from;
 pub(crate) use discovery::inspect;
 use field::{Field, ReportType};
 
+use crate::adapters::SourcePolicy;
 use crate::battery::{self, Failure, Kind, Level, Power, ReadError, Reading, Value};
+use crate::settings::{Profile, Reader};
 use std::{
     fmt,
     mem::zeroed,
@@ -28,6 +30,12 @@ const USAGE: u16 = 0x20;
 const MAX_CAPS: u16 = 512;
 const MAX_FIELDS: usize = 16;
 const MAX_REPORT: u16 = 1024;
+
+pub(crate) const SOURCE_POLICY: SourcePolicy = SourcePolicy::policy(
+    Reader::HidStandard,
+    &[Profile::HidStandardExperimental],
+    &[Profile::HidStandardExperimental],
+);
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Device {
@@ -105,21 +113,19 @@ impl Device {
         // Multiple Battery Strength fields may describe different batteries.
         // Leave component identity to a future reader rather than collapse them.
         if features.len() != 1 {
-            return Err(ReadError::new(
-                Failure::Unsupported,
-                if features.is_empty() {
-                    "HID 电量仅在 Input 报告中"
-                } else {
-                    "HID 多电池字段尚无可靠组件映射"
-                },
-            ));
+            let key = if features.is_empty() {
+                "StatusHidInputOnly"
+            } else {
+                "StatusHidMultipleBatteries"
+            };
+            return Err(ReadError::from_status(Failure::Unsupported, key));
         }
         let field = features[0];
         let metadata = Metadata::open(&self.path)?;
         if metadata.fields()? != self.fields {
-            return Err(ReadError::new(
+            return Err(ReadError::from_status(
                 Failure::Cancelled,
-                "HID 描述符已变化，等待重新发现",
+                "StatusHidSessionChanged",
             ));
         }
         let device = OpenDevice::open(

@@ -80,6 +80,7 @@ fn sample(id: &str, worker: u64, proof: Evidence, kind: Kind, percent: u8) -> ba
         id: id.into(),
         name: "Same device name".into(),
         source: Source::HidStandard,
+        evidence_scope: battery::EvidenceScope::Endpoint,
         kind,
         connection: Some(true),
         at: settings::now(),

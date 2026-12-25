@@ -101,7 +101,7 @@ fn disabled_steelseries_is_rejected_at_actual_reader_boundary() {
     assert!(
         result
             .unwrap_err()
-            .message()
-            .starts_with("unsupported: SteelSeries reader disabled")
+            .to_string()
+            .starts_with("电量读取器已关闭")
     );
 }

@@ -69,31 +69,46 @@ impl Field {
         })
     }
 
-    pub(super) fn validate_report(&self, report: &[u8]) -> Result<(), String> {
+    pub(super) fn validate_report(&self, report: &[u8]) -> Result<(), ReadError> {
         // Never pad short reports: padded zeroes can manufacture an empty battery.
         if report.len() != usize::from(self.report_bytes) {
-            return Err("invalid_reply: HID 电量报告长度无效".into());
+            return Err(ReadError::from_status(
+                Failure::InvalidReply,
+                "StatusHidFeatureInvalidLength",
+            ));
         }
         if report.first().copied() != Some(self.report_id) {
-            return Err("invalid_reply: HID 电量报告 ID 不匹配".into());
+            return Err(ReadError::from_status(
+                Failure::InvalidReply,
+                "StatusHidFeatureIdMismatch",
+            ));
         }
         Ok(())
     }
 
-    pub(super) fn value(&self, raw: u32, status: NTSTATUS) -> Result<Value, String> {
+    pub(super) fn value(&self, raw: u32, status: NTSTATUS) -> Result<Value, ReadError> {
         if status == HIDP_STATUS_NULL && self.has_null {
             return Ok(Value::Unknown);
         }
         if status != HIDP_STATUS_SUCCESS {
-            return Err("invalid_reply: HID 电量字段无法解析".into());
+            return Err(ReadError::from_status(
+                Failure::InvalidReply,
+                "StatusHidFeatureDataUnavailable",
+            ));
         }
         if self.min >= self.max || !(1..=32).contains(&self.bits) {
-            return Err("unsupported: HID 电量逻辑范围无效".into());
+            return Err(ReadError::from_status(
+                Failure::Unsupported,
+                "StatusHidFeatureUnavailable",
+            ));
         }
         let mask = (1u64 << self.bits) - 1;
         let raw = u64::from(raw);
         if raw & !mask != 0 {
-            return Err("invalid_reply: HID 电量超过声明位宽".into());
+            return Err(ReadError::from_status(
+                Failure::InvalidReply,
+                "StatusHidFeatureDataUnavailable",
+            ));
         }
         let signed = self.min < 0;
         let (representable_min, representable_max) = if signed {
@@ -102,7 +117,10 @@ impl Field {
             (0, mask as i64)
         };
         if i64::from(self.min) < representable_min || i64::from(self.max) > representable_max {
-            return Err("unsupported: HID 电量范围超过声明位宽".into());
+            return Err(ReadError::from_status(
+                Failure::Unsupported,
+                "StatusHidFeatureUnavailable",
+            ));
         }
         // HidP_GetUsageValue returns unscaled bits without sign extension.
         let value = if signed && raw & (1u64 << (self.bits - 1)) != 0 {
@@ -115,7 +133,10 @@ impl Field {
             return if self.has_null {
                 Ok(Value::Unknown)
             } else {
-                Err("invalid_reply: HID 电量超出逻辑范围".into())
+                Err(ReadError::from_status(
+                    Failure::InvalidReply,
+                    "StatusHidFeatureDataUnavailable",
+                ))
             };
         }
         if self.min == 0 && self.max == 3 {
@@ -145,7 +166,7 @@ impl Field {
         &self,
         preparsed: PHIDP_PREPARSED_DATA,
         report: &[u8],
-    ) -> Result<Value, String> {
+    ) -> Result<Value, ReadError> {
         self.validate_report(report)?;
         let mut raw = 0;
         // SAFETY: validate_report checked the report length and preparsed is owned by the caller's Metadata.

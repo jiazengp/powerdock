@@ -15,8 +15,8 @@ impl Host {
     fn new() -> Self {
         // SAFETY: the fixture creates and destroys its own window class and HWND on the test thread.
         unsafe {
-            let class = wide("PowerDock.Host");
-            let title = wide("PowerDock Preview Host");
+            let class = wide(crate::constants::HOST_CLASS);
+            let title = wide(crate::constants::HOST_PREVIEW_TITLE);
             assert!(
                 FindWindowW(class.as_ptr(), title.as_ptr()).is_null(),
                 "A preview is already running; do not interrupt it"
@@ -116,7 +116,10 @@ impl Drop for Host {
             // Detach before destroy: fixture teardown must not post WM_QUIT.
             SetWindowLongPtrW(self.window, GWLP_USERDATA, 0);
             DestroyWindow(self.window);
-            UnregisterClassW(wide("PowerDock.Host").as_ptr(), GetModuleHandleW(null()));
+            UnregisterClassW(
+                wide(crate::constants::HOST_CLASS).as_ptr(),
+                GetModuleHandleW(null()),
+            );
         }
     }
 }
@@ -192,12 +195,8 @@ fn native_inventory_client() {
         list["data"]["devices"].as_array().unwrap().len(),
         battery::MAX_DEVICES
     );
-    let (legacy, exit) = agent::legacy_call_for_test(agent::Operation::Devices { all: true }, true);
-    assert_eq!(exit, 3);
-    assert_eq!(legacy["error"]["code"], "response_too_large");
     let result = json!({"client_pid":std::process::id(),"inventory":inventory,
-        "snapshot_bytes":snapshot_bytes,"active_devices":battery::MAX_DEVICES,
-        "legacy_bounded_response":true});
+        "snapshot_bytes":snapshot_bytes,"active_devices":battery::MAX_DEVICES});
     std::fs::write(output, serde_json::to_vec_pretty(&result).unwrap()).unwrap();
 }
 
@@ -291,7 +290,7 @@ fn native_policy_inventory_roundtrip() {
         );
         results.push(json!({"case":name,"generation":generation,"interfaces":interfaces.len(),
             "qualified":qualified,"client_pid":result["client_pid"],"snapshot_bytes":result["snapshot_bytes"],
-            "active_devices":result["active_devices"],"legacy_bounded_response":result["legacy_bounded_response"]}));
+            "active_devices":result["active_devices"]}));
     }
     let summary = json!({"host_pid":std::process::id(),"same_executable_cross_process_ipc":true,
         "production_host_dispatch":true,"real_hid_descriptors":true,"battery_queries":false,

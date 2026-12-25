@@ -97,7 +97,7 @@ pub(crate) fn enumerate_usb(
                         .find(|s| !s.is_empty())
                         .cloned()
                 })
-                .unwrap_or_else(|| "USB 设备".into());
+                .unwrap_or_else(|| crate::i18n::text("UsbDevice"));
             Some(Peripheral {
                 standard_hid: None,
                 id: battery::key("usb", &group.instance),
@@ -161,10 +161,13 @@ impl Peripheral {
             && status & DN_STARTED != 0;
         *connection = Some(present);
         if !present {
-            return Err(ReadError::new(Failure::Disconnected, "设备当前未连接"));
+            return Err(ReadError::from_status(Failure::Disconnected, "Status008"));
         }
         if !usb.windows_battery || !policy.source(Source::Windows) {
-            return Err(ReadError::new(Failure::Unsupported, "电量读取器已关闭"));
+            return Err(ReadError::from_status(
+                Failure::Unsupported,
+                "ReaderDisabled",
+            ));
         }
         let (node, percent) = self
             .nodes
@@ -173,7 +176,7 @@ impl Peripheral {
                 let (kind, data) = property(node, &BATTERY)?;
                 percentage(kind, &data).map(|percent| (node, percent))
             })
-            .ok_or("已连接 · Windows 未提供可读取的电量")?;
+            .ok_or_else(|| ReadError::from_status(Failure::ReadFailed, "Status033"))?;
         let power = if number(node, &CHARGING) == Some(1) {
             Power::Charging
         } else {

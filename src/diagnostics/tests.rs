@@ -21,10 +21,10 @@ fn removes_profile_paths_and_device_names() {
         "<user>\\x"
     );
     let state = snapshot(
-        json!({"devices":[{"id":"mouse-123","name":"Personal device","path":"secret","address":"secret","percent":0}]}),
+        json!({"devices":[{"id":"mouse-123","name":"Personal device","path":"secret","address":"secret"}]}),
     );
     assert!(state["devices"][0].get("name").is_none());
-    assert_eq!(state["devices"][0]["percent"], 0);
+    assert_eq!(state["devices"][0]["id"], "mouse-123");
 }
 #[test]
 fn recent_records_are_bounded_redacted_and_newest_first() {
@@ -53,6 +53,36 @@ fn recent_records_are_bounded_redacted_and_newest_first() {
             format!("event_{}", MAX_RECENT_LOG + 1 - offset)
         );
     }
+    fs::remove_dir_all(&scratch).unwrap();
+}
+#[test]
+fn recent_records_ignore_a_partial_first_line_from_the_tail_window() {
+    let scratch = std::env::temp_dir().join(format!(
+        "powerdock-recent-tail-{}-{}",
+        std::process::id(),
+        next_request()
+    ));
+    fs::create_dir_all(&scratch).unwrap();
+    let log = scratch.join("powerdock.2026-11-22.jsonl");
+    let filler = "x".repeat(MAX_RECENT_FILE as usize + 1024);
+    let mut lines = format!(
+        "{}\n",
+        json!({"timestamp":"2026-11-22T09:59:59Z","level":"INFO",
+            "fields":{"event":"ancient","details":filler}})
+    );
+    for index in 0..MAX_RECENT_LOG {
+        lines.push_str(&format!(
+            "{}\n",
+            json!({"timestamp":format!("2026-11-22T10:00:{index:02}Z"),"level":"INFO",
+                "fields":{"event":format!("event_{index}"),"details":"{}"}})
+        ));
+    }
+    fs::write(&log, lines).unwrap();
+    let records = recent_at(&scratch, false);
+    let records = records.as_array().unwrap();
+    assert_eq!(records.len(), MAX_RECENT_LOG);
+    assert_eq!(records[0]["event"], format!("event_{}", MAX_RECENT_LOG - 1));
+    assert_eq!(records[MAX_RECENT_LOG - 1]["event"], "event_0");
     fs::remove_dir_all(&scratch).unwrap();
 }
 #[test]

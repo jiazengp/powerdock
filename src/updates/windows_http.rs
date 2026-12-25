@@ -116,8 +116,9 @@ impl Response {
             } else {
                 0
             };
+            let user_agent = wide(crate::constants::UPDATER_USER_AGENT);
             let session = Handle::new(WinHttpOpen(
-                w!("PowerDock-updater"),
+                user_agent.as_ptr(),
                 access_type,
                 null(),
                 null(),

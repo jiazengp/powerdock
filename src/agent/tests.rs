@@ -172,53 +172,54 @@ fn catalog_pages_measure_serialized_utf8_bytes_including_json_escapes() {
     );
 }
 #[test]
-fn provider_cli_accepts_public_ids_and_existing_kebab_names() {
+fn provider_cli_accepts_public_ids() {
     use clap::ValueEnum;
 
     for reader in crate::settings::Reader::all() {
-        let legacy = reader.to_possible_value().unwrap();
-        let persisted = serde_json::to_value(reader).unwrap();
-        for name in [reader.id(), persisted.as_str().unwrap(), legacy.get_name()] {
-            assert!(
-                Cli::try_parse_from([
-                    "agent",
-                    "providers",
-                    "reader",
-                    "--reader",
-                    name,
-                    "--enabled",
-                    "true"
-                ])
-                .is_ok(),
-                "reader ID {name} should be accepted"
-            );
-        }
+        let name = reader.id();
+        assert!(
+            Cli::try_parse_from([
+                "agent",
+                "providers",
+                "reader",
+                "--reader",
+                name,
+                "--enabled",
+                "true"
+            ])
+            .is_ok(),
+            "reader ID {name} should be accepted"
+        );
+        assert_eq!(
+            name,
+            reader.to_possible_value().unwrap().get_name(),
+            "reader ID and CLI name must stay aligned"
+        );
     }
     for profile in crate::settings::Profile::all() {
         let persisted = serde_json::to_value(profile).unwrap();
-        let legacy = profile.to_possible_value().unwrap();
-        for name in [persisted.as_str().unwrap(), legacy.get_name()] {
-            assert!(
-                Cli::try_parse_from([
-                    "agent",
-                    "providers",
-                    "profile",
-                    "--profile",
-                    name,
-                    "--enabled",
-                    "false"
-                ])
-                .is_ok(),
-                "profile ID {name} should be accepted"
-            );
-        }
+        let name = persisted.as_str().unwrap();
+        assert!(
+            Cli::try_parse_from([
+                "agent",
+                "providers",
+                "profile",
+                "--profile",
+                name,
+                "--enabled",
+                "false"
+            ])
+            .is_ok(),
+            "profile ID {name} should be accepted"
+        );
+        assert_eq!(name, profile.to_possible_value().unwrap().get_name());
     }
 }
 
 #[test]
 fn provider_cli_requires_explicit_state_and_compiled_ids() {
     for args in [
-        vec!["agent", "providers", "reader", "--reader", "mchose-hid"],
+        vec!["agent", "providers", "reader", "--reader", "mchose_hid"],
         vec![
             "agent",
             "providers",
@@ -238,6 +239,18 @@ fn provider_cli_requires_explicit_state_and_compiled_ids() {
             "reader",
             "--reader",
             "mchose-hid",
+            "--enabled",
+            "false"
+        ])
+        .is_err()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "agent",
+            "providers",
+            "reader",
+            "--reader",
+            "mchose_hid",
             "--enabled",
             "false"
         ])

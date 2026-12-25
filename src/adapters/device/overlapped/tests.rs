@@ -101,5 +101,5 @@ fn completed_frame_is_rejected_if_the_guard_changes_during_wait() {
     client.write_all(&[42]).unwrap();
     // The before-wait check passes. Only the after-completion check sees cancellation.
     check_count.set(Some(0));
-    assert_eq!(reply.next_frame().unwrap_err(), "stale frame");
+    assert_eq!(reply.next_frame().unwrap_err().to_string(), "stale frame");
 }

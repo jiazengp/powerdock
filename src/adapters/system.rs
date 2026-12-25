@@ -18,13 +18,19 @@ mod kind_tests;
 mod tests;
 
 // Paired Bluetooth/PnP discovery and scoped metadata.
-use crate::battery::{self, Kind, Power, Reading, Source};
+use crate::battery::{self, EvidenceScope, Kind, Power, Reading, Source};
 use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+
+pub(crate) struct ReadOutput<'a> {
+    pub(crate) source: &'a mut Source,
+    pub(crate) evidence_scope: &'a mut EvidenceScope,
+    pub(crate) connection: &'a mut Option<bool>,
+}
 use windows::Devices::Bluetooth::{
     BluetoothAddressType, BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice,
 };
@@ -83,7 +89,7 @@ struct Endpoint {
 
 impl Peripheral {
     fn sennheiser_candidate(&self) -> bool {
-        self.classic.is_some() && self.kind == Kind::Headset
+        sennheiser::candidate(self.kind, self.classic.is_some())
     }
     fn has_gaia_service_node(&self) -> bool {
         self.sennheiser_candidate()
@@ -205,7 +211,7 @@ pub fn enumerate_with(
                 let mut physical = None;
                 let mut name = text(node, &DEVPKEY_Device_FriendlyName)
                     .or_else(|| text(node, &DEVPKEY_Device_BusReportedDeviceDesc))
-                    .unwrap_or_else(|| "蓝牙设备".into());
+                    .unwrap_or_else(|| crate::i18n::text("Status024"));
                 for _ in 0..12 {
                     nodes.push(node);
                     if physical.is_none() {
@@ -388,8 +394,8 @@ pub(crate) fn container_metadata(
     Some((
         key,
         MetadataBattery::from_properties(
-            byte("System.Devices.BatteryLife"),
-            byte("System.Devices.ChargingState"),
+            byte(crate::discovery::CONTAINER_BATTERY),
+            byte(crate::discovery::CONTAINER_CHARGING),
         ),
     ))
 }

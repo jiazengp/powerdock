@@ -1,8 +1,11 @@
 #pragma once
 #include "MainWindow.g.h"
+#include "SettingsCatalog.h"
+#include <initializer_list>
 #include <map>
 #include <chrono>
 #include <optional>
+#include <utility>
 namespace winrt::PowerDockUI::implementation
 {
 struct MainWindow : MainWindowT<MainWindow>
@@ -55,6 +58,11 @@ struct MainWindow : MainWindowT<MainWindow>
                               Microsoft::UI::Xaml::RoutedEventArgs const &);
 
   private:
+    void InitializeResources();
+    void InitializeFullComponent(Microsoft::UI::Xaml::ElementTheme previewTheme);
+    void InitializeCompactComponent(Microsoft::UI::Xaml::ElementTheme previewTheme);
+    void InitializeLifecycle();
+    Windows::Foundation::IInspectable Resource(hstring const &key);
     HWND hwnd{nullptr}, host{nullptr};
     DWORD parentPid{0};
     RECT anchor{};
@@ -66,8 +74,12 @@ struct MainWindow : MainWindowT<MainWindow>
     Microsoft::UI::Xaml::DispatcherTimer overlayTransparencyTimer{nullptr};
     Microsoft::UI::Xaml::DispatcherTimer diagnosticsFeedbackTimer{nullptr};
     bool overlayTransparencyPending{false};
-    int overlayTransparencyValue{20};
+    int overlayTransparencyValue{static_cast<int>(SettingsCatalog::DefaultTransparency)};
     void SendCommand(WORD id);
+    std::optional<DWORD_PTR> SendOperation(Windows::Data::Json::JsonObject const &operation,
+                                           ULONG_PTR tag, UINT timeoutMs);
+    bool PatchSettings(
+        std::initializer_list<std::pair<std::wstring, Windows::Data::Json::IJsonValue>> values);
     void ShowPage(bool settings);
     void ShowTrayMenu();
     void CloseTrayMenu();
@@ -78,6 +90,9 @@ struct MainWindow : MainWindowT<MainWindow>
     void CloseTrayFlyout();
     void CloseUnusedTrayOwner();
     void RefreshTrayFlyout();
+    void CancelTrayFlyoutReveal();
+    void RevealTrayFlyout();
+    winrt::fire_and_forget RevealTrayFlyoutAfterCommit(Microsoft::UI::Xaml::Window flyout);
     void UpdateDeviceCard(Microsoft::UI::Xaml::FrameworkElement const &card,
                           Windows::Data::Json::JsonObject const &device);
     void UpdateCompactHeader(Windows::Data::Json::JsonArray const &devices,
@@ -87,17 +102,20 @@ struct MainWindow : MainWindowT<MainWindow>
                           Windows::Data::Json::JsonObject const &device);
     void PlaceTrayFlyout();
     void AnimateCompactWindow(Microsoft::UI::Xaml::Window const &window, bool closing);
+    void AdvanceLightweightSmoke();
     void AdvanceCompactSmoke();
-    bool compactOnly{false}, compactExpanded{false}, smokeCompact{false};
+    bool compactOnly{false}, lightweight{false}, compactExpanded{false}, smokeCompact{false};
     std::chrono::steady_clock::time_point compactDismissedAt{};
     std::chrono::steady_clock::time_point compactActivatedAt{};
+    winrt::event_token compactRenderedToken{};
     Microsoft::UI::Xaml::Window trayFlyoutWindow{nullptr};
     Microsoft::UI::Xaml::Controls::Grid trayFlyoutContent{nullptr};
     Microsoft::UI::Xaml::Controls::ListView trayFlyoutDevices{nullptr};
     Microsoft::UI::Dispatching::DispatcherQueueTimer compactWindowMotion{nullptr};
+    Microsoft::UI::Dispatching::DispatcherQueueTimer compactRevealFallback{nullptr};
     Windows::Graphics::PointInt32 compactWindowPosition{}, compactSlideOffset{};
     hstring compactActiveDevice;
-    bool compactPlacementPending{false}, compactDialogOpen{false},
+    bool compactPlacementPending{false}, compactRevealPending{false}, compactDialogOpen{false},
         compactFocusDismissPending{false};
     struct CompactMotion
     {
@@ -132,11 +150,13 @@ struct MainWindow : MainWindowT<MainWindow>
     void ReceiveState(std::string_view json);
     bool ParentAlive() const;
     void ApplyFrameTheme() noexcept;
+    void ApplyContentTheme(hstring const &theme);
     static DWM_WINDOW_CORNER_PREFERENCE ApplyWindowCorner(HWND window) noexcept;
     void PlaceWindow();
     void LayoutDevices();
     void SetCardTransitions(Microsoft::UI::Xaml::FrameworkElement const &card, bool entering);
     void RefreshChargingPresentation();
+    void UpdateTimerCadence();
     void AdvanceChargingSmoke();
     void AdvanceNavigationSmoke();
     void AdvanceUpdateSmoke();

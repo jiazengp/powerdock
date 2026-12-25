@@ -51,7 +51,7 @@ try {
     $devices=Invoke-AgentCommand @('agent','--preview','devices','list')
     if($devices.data.devices.Count -ne 4 -or $devices.data.selected_id -ne 'demo-headset'){throw 'Device-list snapshot differs from the host'}
     $all=Invoke-AgentCommand @('agent','--preview','devices','list','--all')
-    if($all.data.devices.Count -ne 4 -or @($devices.data.devices | Where-Object {$_.connected -ne $true}).Count){throw 'Connected filter or diagnostic all flag changed'}
+    if($all.data.devices.Count -ne 4 -or @($devices.data.devices | Where-Object {$_.battery.connection -ne $true}).Count){throw 'Connected filter or diagnostic all flag changed'}
     $paged=Invoke-AgentCommand @('agent','--preview','devices','list','--all','--page-size','2')
     if($paged.data.total -ne 4 -or $paged.data.devices.Count -ne 2 -or $paged.data.selected_id -ne $all.data.selected_id -or -not $paged.data.next_cursor){throw 'Active snapshot first page changed'}
     $deviceCursor=$paged.data.next_cursor

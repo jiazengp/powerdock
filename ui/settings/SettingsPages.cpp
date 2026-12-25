@@ -2,6 +2,7 @@
 #include "DeviceState.h"
 #include "HostProtocol.h"
 #include "MainWindow.xaml.h"
+#include "SettingsCatalog.h"
 #include <winrt/Microsoft.UI.Xaml.Media.Animation.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 #include "Diagnostics.h"
@@ -15,7 +16,6 @@ namespace winrt::PowerDockUI::implementation
 {
 namespace
 {
-constexpr std::array<int, 5> overlayDurations{3, 6, 10, 15, 30};
 Windows::Foundation::IAsyncOperation<hstring> ReadLicenseNoticesAsync()
 {
     co_await resume_background();
@@ -243,12 +243,14 @@ void MainWindow::ApplyLabels()
     SortCharging().Text(Text(L"SortCharging"));
     SortAscending().Text(Text(L"Asc"));
     SortDescending().Text(Text(L"Desc"));
-    for (int index = 1; index < 4; ++index)
-        ThresholdChoice().Items().GetAt(index).as<ComboBoxItem>().Content(
-            box_value(Format(L"BelowThreshold", {{L"value", to_hstring(index * 10)}})));
-    for (uint32_t index = 0; index < std::size(overlayDurations); ++index)
-        OverlayDurationChoice().Items().GetAt(index).as<ComboBoxItem>().Content(box_value(
-            Format(L"DurationSeconds", {{L"value", to_hstring(overlayDurations[index])}})));
+    for (uint32_t index = 1; index < SettingsCatalog::AlertThresholds.size(); ++index)
+        ThresholdChoice().Items().GetAt(index).as<ComboBoxItem>().Content(box_value(Format(
+            L"BelowThreshold", {{L"value", to_hstring(static_cast<uint32_t>(
+                                               SettingsCatalog::AlertThresholds[index]))}})));
+    for (uint32_t index = 0; index < SettingsCatalog::OverlayDurations.size(); ++index)
+        OverlayDurationChoice().Items().GetAt(index).as<ComboBoxItem>().Content(box_value(Format(
+            L"DurationSeconds", {{L"value", to_hstring(static_cast<uint32_t>(
+                                                SettingsCatalog::OverlayDurations[index]))}})));
     // ComboBox caches its selection presenter when an item's Content changes.
     // Refresh it while ReceiveState's updating guard suppresses settings writes.
     for (auto const &combo : {LanguageChoice(), ThemeChoice(), IntervalChoice(), ThresholdChoice(),
@@ -312,50 +314,54 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     RecentLogCard().Visibility(recent.empty() ? Visibility::Collapsed : Visibility::Visible);
     CopyLogsButton().IsEnabled(!preview && !recent.empty());
     auto notice = data.GetNamedObject(L"notification_preferences", JsonObject{});
-    auto noticeStyle = notice.GetNamedString(L"style", L"windows");
-    NotificationStyleChoice().SelectedIndex(noticeStyle == L"overlay" ? 1
-                                            : noticeStyle == L"both"  ? 2
-                                                                      : 0);
-    NotificationSoundSwitch().IsOn(notice.GetNamedBoolean(L"sound", true));
-    NotificationAfterFullscreenSwitch().IsOn(notice.GetNamedBoolean(L"after_fullscreen", true));
+    auto noticeStyle = notice.GetNamedString(L"style", SettingsCatalog::DefaultNotificationStyle);
+    NotificationStyleChoice().SelectedIndex(static_cast<int>(
+        SettingsCatalog::TextIndexOr(SettingsCatalog::NotificationStyles,
+                                     std::wstring_view{noticeStyle.c_str(), noticeStyle.size()},
+                                     SettingsCatalog::DefaultNotificationStyle)));
+    NotificationSoundSwitch().IsOn(
+        notice.GetNamedBoolean(L"sound", SettingsCatalog::DefaultNotificationSound));
+    NotificationAfterFullscreenSwitch().IsOn(notice.GetNamedBoolean(
+        L"after_fullscreen", SettingsCatalog::DefaultNotificationAfterFullscreen));
     NotificationAfterFullscreenSwitch().IsEnabled(!preview && noticeStyle != L"windows");
     NotificationAfterFullscreenHint().Visibility(
         NotificationAfterFullscreenSwitch().IsOn() ? Visibility::Visible : Visibility::Collapsed);
     NotificationSoundSwitch().IsEnabled(!preview);
     OverlayPreferencesPanel().Visibility(noticeStyle == L"windows" ? Visibility::Collapsed
                                                                    : Visibility::Visible);
-    const auto position = notice.GetNamedString(L"position", L"top_right");
-    OverlayPositionChoice().SelectedIndex(position == L"bottom_right"  ? 1
-                                          : position == L"top_left"    ? 2
-                                          : position == L"bottom_left" ? 3
-                                                                       : 0);
-    OverlayMonitorChoice().SelectedIndex(
-        notice.GetNamedString(L"monitor", L"active") == L"primary" ? 1 : 0);
-    const auto duration = static_cast<int>(notice.GetNamedNumber(L"duration_secs", 6));
-    auto found = std::find(std::begin(overlayDurations), std::end(overlayDurations), duration);
-    OverlayDurationChoice().SelectedIndex(
-        found == std::end(overlayDurations)
-            ? 1
-            : static_cast<int>(found - std::begin(overlayDurations)));
+    const auto position =
+        notice.GetNamedString(L"position", SettingsCatalog::DefaultOverlayPosition);
+    OverlayPositionChoice().SelectedIndex(static_cast<int>(SettingsCatalog::TextIndexOr(
+        SettingsCatalog::OverlayPositions, std::wstring_view{position.c_str(), position.size()},
+        SettingsCatalog::DefaultOverlayPosition)));
+    auto monitor = notice.GetNamedString(L"monitor", SettingsCatalog::DefaultOverlayMonitor);
+    OverlayMonitorChoice().SelectedIndex(static_cast<int>(SettingsCatalog::TextIndexOr(
+        SettingsCatalog::OverlayMonitors, std::wstring_view{monitor.c_str(), monitor.size()},
+        SettingsCatalog::DefaultOverlayMonitor)));
+    const auto duration = static_cast<unsigned long>(
+        notice.GetNamedNumber(L"duration_secs", SettingsCatalog::DefaultDuration));
+    OverlayDurationChoice().SelectedIndex(static_cast<int>(SettingsCatalog::IndexOr(
+        SettingsCatalog::OverlayDurations, duration, SettingsCatalog::DefaultDuration)));
     OverlayDurationChoice().IsEnabled(!preview);
     OverlayPositionChoice().IsEnabled(!preview);
     OverlayMonitorChoice().IsEnabled(!preview);
     if (!overlayTransparencyPending)
-        OverlayTransparencySlider().Value(
-            std::clamp(notice.GetNamedNumber(L"transparency_percent", 20), 0., 100.));
+        OverlayTransparencySlider().Value(std::clamp(
+            notice.GetNamedNumber(L"transparency_percent", SettingsCatalog::DefaultTransparency),
+            0., 100.));
     OverlayTransparencySlider().IsEnabled(!preview);
 
-    auto language = data.GetNamedString(L"language", L"system");
-    LanguageChoice().SelectedIndex(language == L"zh-CN" ? 1 : language == L"en-US" ? 2 : 0);
-    auto theme = data.GetNamedString(L"theme", L"system");
-    ThemeChoice().SelectedIndex(theme == L"light" ? 1 : theme == L"dark" ? 2 : 0);
+    auto language = data.GetNamedString(L"language", SettingsCatalog::DefaultLanguage);
+    LanguageChoice().SelectedIndex(static_cast<int>(SettingsCatalog::TextIndexOr(
+        SettingsCatalog::Languages, std::wstring_view{language.c_str(), language.size()},
+        SettingsCatalog::DefaultLanguage)));
+    auto theme = data.GetNamedString(L"theme", SettingsCatalog::DefaultTheme);
+    ThemeChoice().SelectedIndex(static_cast<int>(SettingsCatalog::TextIndexOr(
+        SettingsCatalog::Themes, std::wstring_view{theme.c_str(), theme.size()},
+        SettingsCatalog::DefaultTheme)));
     if (!preview)
     {
-        const auto requested = theme == L"light"  ? ElementTheme::Light
-                               : theme == L"dark" ? ElementTheme::Dark
-                                                  : ElementTheme::Default;
-        if (Root().RequestedTheme() != requested)
-            Root().RequestedTheme(requested);
+        ApplyContentTheme(theme);
         const auto caption = theme == L"light" ? Microsoft::UI::Windowing::TitleBarTheme::Light
                              : theme == L"dark"
                                  ? Microsoft::UI::Windowing::TitleBarTheme::Dark
@@ -364,9 +370,12 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
             AppWindow().TitleBar().PreferredTheme(caption);
         ApplyFrameTheme();
     }
-    BatteryPercentageSwitch().IsOn(data.GetNamedBoolean(L"show_battery_percentage", false));
-    CompactFlyoutSwitch().IsOn(data.GetNamedBoolean(L"compact_enabled", true));
-    const bool reduceMotion = data.GetNamedBoolean(L"reduce_motion", false);
+    BatteryPercentageSwitch().IsOn(data.GetNamedBoolean(
+        L"show_battery_percentage", SettingsCatalog::DefaultShowBatteryPercentage));
+    CompactFlyoutSwitch().IsOn(
+        data.GetNamedBoolean(L"compact_enabled", SettingsCatalog::DefaultCompactEnabled));
+    const bool reduceMotion =
+        data.GetNamedBoolean(L"reduce_motion", SettingsCatalog::DefaultReduceMotion);
     MotionSwitch().IsOn(reduceMotion);
     if (!AnimationsEnabled(data))
         StopPageMotion();
@@ -379,10 +388,13 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
         control.IsEnabled(!preview);
     TestNoticeButton().IsEnabled(!preview);
     auto prefs = data.GetNamedObject(L"update_preferences", JsonObject{});
-    AutoCheckSwitch().IsOn(prefs.GetNamedBoolean(L"auto_check", true));
-    AutoDownloadSwitch().IsOn(prefs.GetNamedBoolean(L"auto_download", true));
-    PreviewSwitch().IsOn(prefs.GetNamedBoolean(L"preview", false));
-    SystemProxySwitch().IsOn(prefs.GetNamedBoolean(L"follow_system_proxy", true));
+    AutoCheckSwitch().IsOn(
+        prefs.GetNamedBoolean(L"auto_check", SettingsCatalog::DefaultUpdateAutoCheck));
+    AutoDownloadSwitch().IsOn(
+        prefs.GetNamedBoolean(L"auto_download", SettingsCatalog::DefaultUpdateAutoDownload));
+    PreviewSwitch().IsOn(prefs.GetNamedBoolean(L"preview", SettingsCatalog::DefaultUpdatePreview));
+    SystemProxySwitch().IsOn(prefs.GetNamedBoolean(
+        L"follow_system_proxy", SettingsCatalog::DefaultUpdateFollowSystemProxy));
     VersionText().Text(Format(
         L"Version", {{L"version", data.GetNamedString(L"application_version", L"development")}}));
     HIGHCONTRASTW contrast{};
@@ -411,6 +423,7 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     hstring key = L"UpdateIdle";
     for (auto const &[value, label] : std::initializer_list<std::pair<hstring, hstring>>{
              {L"checking", L"UpdateChecking"},
+             {L"applying", L"UpdateApplying"},
              {L"downloading", L"UpdateDownloading"},
              {L"available", L"UpdateAvailable"},
              {L"ready", L"UpdateReady"},
@@ -432,7 +445,7 @@ void MainWindow::UpdatePreferences(JsonObject const &data)
     UpdateStatusText().Text(Format(
         key,
         {{L"version", version.ValueType() == JsonValueType::String ? version.GetString() : L""}}));
-    const bool busy = state == L"checking" || state == L"downloading";
+    const bool busy = state == L"checking" || state == L"downloading" || state == L"applying";
     const bool managed = update.GetNamedBoolean(L"managed", false);
     const bool showStatus = state != L"idle";
     UpdateStatusText().Visibility(showStatus ? Visibility::Visible : Visibility::Collapsed);
@@ -482,14 +495,7 @@ bool MainWindow::PatchPreference(hstring const &name, IJsonValue const &value)
     JsonObject operation;
     operation.Insert(L"operation", JsonValue::CreateStringValue(L"general_set"));
     operation.Insert(name, value);
-    auto bytes = to_string(operation.Stringify());
-    COPYDATASTRUCT packet{HostProtocol::PreferencePatch, static_cast<DWORD>(bytes.size()),
-                          bytes.data()};
-    DWORD_PTR result = 0;
-    return SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
-                               reinterpret_cast<LPARAM>(&packet), SMTO_ABORTIFHUNG, 200,
-                               &result) != 0 &&
-           result == 1;
+    return SendOperation(operation, HostProtocol::PreferencePatch, 200).value_or(0) == 1;
 }
 void MainWindow::OverlayTransparencyChanged(
     IInspectable const &, Controls::Primitives::RangeBaseValueChangedEventArgs const &)
@@ -524,48 +530,31 @@ void MainWindow::GeneralChanged(IInspectable const &sender, SelectionChangedEven
 {
     if (updating)
         return;
+    const auto patchText = [this](ComboBox const &choice, auto const &values, wchar_t const *key) {
+        const auto index = choice.SelectedIndex();
+        if (index >= 0 && static_cast<size_t>(index) < values.size())
+            PatchPreference(key, JsonValue::CreateStringValue(values[index]));
+    };
+    const auto patchNumber = [this](ComboBox const &choice, auto const &values,
+                                    wchar_t const *key) {
+        const auto index = choice.SelectedIndex();
+        if (index >= 0 && static_cast<size_t>(index) < values.size())
+            PatchPreference(key, JsonValue::CreateNumberValue(values[index]));
+    };
     if (sender == NotificationStyleChoice())
-    {
-        constexpr std::array<wchar_t const *, 3> values{L"windows", L"overlay", L"both"};
-        int index = NotificationStyleChoice().SelectedIndex();
-        if (index >= 0 && index < 3)
-            PatchPreference(L"notification_style", JsonValue::CreateStringValue(values[index]));
-    }
+        patchText(NotificationStyleChoice(), SettingsCatalog::NotificationStyles,
+                  L"notification_style");
     else if (sender == OverlayDurationChoice())
-    {
-        const auto index = OverlayDurationChoice().SelectedIndex();
-        if (index >= 0 && static_cast<size_t>(index) < std::size(overlayDurations))
-            PatchPreference(L"overlay_duration",
-                            JsonValue::CreateNumberValue(overlayDurations[index]));
-    }
+        patchNumber(OverlayDurationChoice(), SettingsCatalog::OverlayDurations,
+                    L"overlay_duration");
     else if (sender == OverlayPositionChoice())
-    {
-        constexpr std::array<wchar_t const *, 4> values{L"top_right", L"bottom_right", L"top_left",
-                                                        L"bottom_left"};
-        int index = OverlayPositionChoice().SelectedIndex();
-        if (index >= 0 && index < 4)
-            PatchPreference(L"overlay_position", JsonValue::CreateStringValue(values[index]));
-    }
+        patchText(OverlayPositionChoice(), SettingsCatalog::OverlayPositions, L"overlay_position");
     else if (sender == OverlayMonitorChoice())
-    {
-        PatchPreference(L"overlay_monitor",
-                        JsonValue::CreateStringValue(
-                            OverlayMonitorChoice().SelectedIndex() == 1 ? L"primary" : L"active"));
-    }
+        patchText(OverlayMonitorChoice(), SettingsCatalog::OverlayMonitors, L"overlay_monitor");
     else if (sender == LanguageChoice())
-    {
-        constexpr std::array<wchar_t const *, 3> values{L"system", L"zh-CN", L"en-US"};
-        int index = LanguageChoice().SelectedIndex();
-        if (index >= 0 && index < 3)
-            PatchPreference(L"language", JsonValue::CreateStringValue(values[index]));
-    }
+        patchText(LanguageChoice(), SettingsCatalog::Languages, L"language");
     else if (sender == ThemeChoice())
-    {
-        constexpr std::array<wchar_t const *, 3> values{L"system", L"light", L"dark"};
-        int index = ThemeChoice().SelectedIndex();
-        if (index >= 0 && index < 3)
-            PatchPreference(L"theme", JsonValue::CreateStringValue(values[index]));
-    }
+        patchText(ThemeChoice(), SettingsCatalog::Themes, L"theme");
 }
 void MainWindow::PreferenceToggled(IInspectable const &sender, RoutedEventArgs const &)
 {
@@ -609,11 +598,11 @@ void MainWindow::PreferenceToggled(IInspectable const &sender, RoutedEventArgs c
 }
 void MainWindow::OpenLogsClick(IInspectable const &, RoutedEventArgs const &)
 {
-    SendCommand(106);
+    SendCommand(HostProtocol::CommandDiagnosticsLogs);
 }
 void MainWindow::ExportDiagnosticsClick(IInspectable const &, RoutedEventArgs const &)
 {
-    SendCommand(107);
+    SendCommand(HostProtocol::CommandDiagnosticsExport);
 }
 void MainWindow::RefreshWindowTitle()
 {
@@ -676,15 +665,15 @@ void MainWindow::SettingsNavigationChanged(NavigationView const &sender,
 
 void MainWindow::CheckUpdatesClick(IInspectable const &, RoutedEventArgs const &)
 {
-    SendCommand(700);
+    SendCommand(HostProtocol::CommandUpdateCheck);
 }
 void MainWindow::DownloadUpdatesClick(IInspectable const &, RoutedEventArgs const &)
 {
-    SendCommand(701);
+    SendCommand(HostProtocol::CommandUpdateDownload);
 }
 void MainWindow::ApplyUpdatesClick(IInspectable const &, RoutedEventArgs const &)
 {
-    SendCommand(702);
+    SendCommand(HostProtocol::CommandUpdateApply);
 }
 fire_and_forget MainWindow::LicensesClick(IInspectable const &, RoutedEventArgs const &)
 {

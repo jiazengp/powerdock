@@ -6,7 +6,9 @@ pub(super) fn gaia_service_node(instance: &str) -> bool {
         .to_ascii_lowercase()
         .starts_with("bthenum\\{a2129ff3-081b-4c45-8afe-469d9c4842ec}_")
 }
-use crate::battery::{Component, Kind, Power, Reading, Value};
+use crate::adapters::SourcePolicy;
+use crate::battery::{Component, Failure, Kind, Power, ReadError, Reading, Value};
+use crate::settings::{Profile, Reader};
 use sennheiser_protocol::{
     Capabilities, Packet, Product, Update, Version,
     ids::{RESPONSE_BIT, VENDOR_SENNHEISER, sn},
@@ -26,6 +28,19 @@ use windows_sys::{
     core::GUID,
 };
 const SERVICE: GUID = GUID::from_u128(0xa2129ff3_081b_4c45_8afe_469d9c4842ec);
+
+pub(crate) const SOURCE_POLICY: SourcePolicy = SourcePolicy::policy(
+    Reader::SennheiserGaia,
+    &[Profile::SennheiserMomentum4],
+    &[
+        Profile::SennheiserMomentum4,
+        Profile::SennheiserFamilyExperimental,
+    ],
+);
+
+pub(crate) fn candidate(kind: Kind, classic: bool) -> bool {
+    classic && kind == Kind::Headset
+}
 fn request(command: u16) -> Result<Vec<u8>, String> {
     if !matches!(
         command,
@@ -59,13 +74,13 @@ fn updates(command: u16, payload: &[u8]) -> Vec<Update> {
 }
 fn identity(address: u64, model: &[u8], firmware: &[u8]) -> Result<Identity, String> {
     if model.is_empty() || model.len() > 64 || firmware.len() != 6 {
-        return Err("unsupported: invalid Sennheiser identity payload".into());
+        return Err("unsupported: invalid headset identity payload".into());
     }
     let model_end = model.iter().position(|b| *b == 0).unwrap_or(model.len());
     if model[model_end..].iter().any(|b| *b != 0)
         || std::str::from_utf8(&model[..model_end]).is_err()
     {
-        return Err("unsupported: invalid Sennheiser ModelId".into());
+        return Err("unsupported: invalid headset model ID".into());
     }
     let model = updates(sn::MODEL_ID_GET, model)
         .into_iter()
@@ -79,7 +94,7 @@ fn identity(address: u64, model: &[u8], firmware: &[u8]) -> Result<Identity, Str
         .ok_or("unsupported: missing ModelId")?;
     let product = Product::from_model_id(&model)
         .map(|(p, _)| p)
-        .ok_or("unsupported: unknown Sennheiser ModelId")?;
+        .ok_or("unsupported: unknown headset model ID")?;
     let firmware = updates(sn::SYSTEM_RELEASE_VERSION_GET, firmware)
         .into_iter()
         .find_map(|u| {
@@ -100,10 +115,10 @@ fn identity(address: u64, model: &[u8], firmware: &[u8]) -> Result<Identity, Str
 impl Identity {
     fn permitted(&self, allow_family: bool) -> Result<(), String> {
         if self.product != Product::Momentum4 && !allow_family {
-            return Err("unsupported: Sennheiser family experimental profile disabled".into());
+            return Err("unsupported: headset family experimental profile disabled".into());
         }
         if !Capabilities::new(self.product, self.firmware).rfcomm_control {
-            return Err("unsupported: Sennheiser firmware lacks RFCOMM control".into());
+            return Err("unsupported: headset firmware lacks RFCOMM control".into());
         }
         Ok(())
     }
@@ -165,14 +180,14 @@ struct Decoder {
     buffer: Vec<u8>,
 }
 impl Decoder {
-    fn push(&mut self, bytes: &[u8]) -> Result<(), String> {
+    fn push(&mut self, bytes: &[u8]) -> Result<(), ReadError> {
         if self.buffer.len() + bytes.len() > 8192 {
-            return Err("耳机状态流超过限制".into());
+            return Err(ReadError::from_status(Failure::ReadFailed, "Status089"));
         }
         self.buffer.extend_from_slice(bytes);
         Ok(())
     }
-    fn next(&mut self) -> Result<Option<(u16, Vec<u8>)>, String> {
+    fn next(&mut self) -> Result<Option<(u16, Vec<u8>)>, ReadError> {
         loop {
             let Some(start) = self.buffer.iter().position(|b| *b == 0xff) else {
                 self.buffer.clear();
@@ -185,7 +200,7 @@ impl Decoder {
                 return Ok(None);
             }
             if ![1, 3, 4].contains(&self.buffer[1]) || self.buffer[2] & !3 != 0 {
-                return Err("耳机状态帧版本不符".into());
+                return Err(ReadError::from_status(Failure::ReadFailed, "Status088"));
             }
             let flags = self.buffer[2];
             let header = if flags & 2 != 0 { 5 } else { 4 };
@@ -198,7 +213,7 @@ impl Decoder {
                 self.buffer[3] as usize
             };
             if length > 4096 {
-                return Err("耳机状态负载超过限制".into());
+                return Err(ReadError::from_status(Failure::ReadFailed, "Status090"));
             }
             let end = header + 4 + length;
             let total = end + usize::from(flags & 1 != 0);
@@ -206,7 +221,7 @@ impl Decoder {
                 return Ok(None);
             }
             if flags & 1 != 0 && self.buffer[..total].iter().fold(0, |sum, b| sum ^ b) != 0 {
-                return Err("耳机状态帧校验失败".into());
+                return Err(ReadError::from_status(Failure::ReadFailed, "Status087"));
             }
             let vendor = u16::from_be_bytes([self.buffer[header], self.buffer[header + 1]]);
             let command = u16::from_be_bytes([self.buffer[header + 2], self.buffer[header + 3]]);
@@ -225,7 +240,7 @@ fn query(
     deadline: Instant,
     generation: &AtomicU64,
     expected: u64,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ReadError> {
     socket.write(&request(command)?, deadline, generation, expected)?;
     let mut bytes = [0; 512];
     let mut received = 0;
@@ -235,13 +250,17 @@ fn query(
                 return Ok(payload);
             }
             if opcode == (command | 0x0180) {
-                return Err(format!("耳机拒绝只读查询 0x{command:02X}"));
+                return Err(ReadError::from_status_detail(
+                    Failure::ReadFailed,
+                    "StatusHeadsetReadOnlyRejected",
+                    format!("0x{command:02X}"),
+                ));
             }
         }
         let n = socket.read(&mut bytes, deadline, generation, expected)?;
         received += n;
         if received > 8192 {
-            return Err("耳机无匹配电量应答".into());
+            return Err(ReadError::from_status(Failure::ReadFailed, "Status086"));
         }
         decoder.push(&bytes[..n])?;
     }
@@ -263,7 +282,7 @@ pub fn read(
     expected: u64,
     cached: &mut Option<Identity>,
     allow_family: bool,
-) -> Result<Observation, String> {
+) -> Result<Observation, ReadError> {
     if cached
         .as_ref()
         .is_some_and(|i| i.address != address || i.learned.elapsed() > Duration::from_secs(300))
@@ -278,19 +297,19 @@ pub fn read(
     let mut data = WSADATA::default();
     // SAFETY: data is a writable local and the Winsock guard calls WSACleanup exactly once after a successful startup.
     if unsafe { WSAStartup(0x0202, &mut data) } != 0 {
-        return Err(net_error("无法初始化蓝牙控制通道"));
+        return Err(net_error("Status096"));
     }
     let _winsock = Winsock;
     // SAFETY: Winsock is initialized above and the returned descriptor is owned by Socket.
     let raw = unsafe { socket(AF_BTH as i32, SOCK_STREAM, BTHPROTO_RFCOMM as i32) };
     if raw == INVALID_SOCKET {
-        return Err(net_error("无法创建耳机控制通道"));
+        return Err(net_error("Status095"));
     }
     let socket = Socket(raw);
     let mut nonblocking = 1;
     // SAFETY: raw is a live socket owned by the Socket guard and nonblocking is a live i32.
     if unsafe { ioctlsocket(raw, FIONBIO, &mut nonblocking) } == SOCKET_ERROR {
-        return Err(net_error("设置耳机非阻塞模式失败"));
+        return Err(net_error("Status099"));
     }
     let target = SOCKADDR_BTH {
         addressFamily: AF_BTH,
@@ -309,7 +328,7 @@ pub fn read(
     if connected == SOCKET_ERROR {
         // SAFETY: reads the calling thread's last Winsock error; no pointers are involved.
         if ![WSAEWOULDBLOCK, WSAEINPROGRESS, WSAEALREADY].contains(&unsafe { WSAGetLastError() }) {
-            return Err(net_error("耳机 GAIA 服务暂不可用"));
+            return Err(net_error("Status084"));
         }
         socket.wait(true, deadline, generation, expected)?;
         let mut error = 0i32;
@@ -326,7 +345,11 @@ pub fn read(
         } == SOCKET_ERROR
             || error != 0
         {
-            return Err(format!("耳机 GAIA 连接失败：{error}"));
+            return Err(ReadError::from_status_detail(
+                Failure::ReadFailed,
+                "StatusHeadsetConnectionFailed",
+                error.to_string(),
+            ));
         }
     }
     let mut decoder = Decoder::default();
@@ -356,9 +379,7 @@ pub fn read(
         );
         *cached = Some(found);
     }
-    let identified = cached
-        .as_ref()
-        .ok_or("unsupported: no Sennheiser identity")?;
+    let identified = cached.as_ref().ok_or("unsupported: no headset identity")?;
     identified.permitted(allow_family)?;
     let payload = query(
         &socket,
@@ -385,9 +406,9 @@ pub fn read(
     // Optional charging can consume the remaining deadline without invalidating
     // an already received battery reply. Epoch cancellation still rejects it.
     if generation.load(Ordering::Acquire) != expected {
-        return Err("设备会话已变更".into());
+        return Err(ReadError::from_status(Failure::Cancelled, "Status051"));
     }
-    battery_observation(identified.product, &payload, power)
+    Ok(battery_observation(identified.product, &payload, power)?)
 }
 
 #[cfg(test)]

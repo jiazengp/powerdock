@@ -23,17 +23,11 @@ App::App()
 }
 void App::OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const &)
 {
-    if (CommandLine::Parse().notification)
+    const auto &commandLine = CommandLine::Current();
+    if (commandLine.notification)
     {
-        int count = 0;
-        const std::unique_ptr<wchar_t *, decltype(&LocalFree)> argumentOwner{
-            CommandLineToArgvW(GetCommandLineW(), &count), LocalFree};
-        const auto argv = argumentOwner.get();
-        std::vector<std::wstring> arguments;
-        for (int i = 0; argv && i < count; ++i)
-            arguments.emplace_back(argv[i]);
         notification = std::make_shared<NotificationWindow>();
-        window = notification->Show(arguments);
+        window = notification->Show(commandLine);
         return;
     }
     window = winrt::make<MainWindow>();
@@ -50,7 +44,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         std::fflush(stderr);
         std::abort();
     });
-    if (wcsstr(GetCommandLineW(), L"--smoke-crash") &&
+    if (winrt::PowerDockUI::implementation::CommandLine::Current().smokeCrash &&
         GetEnvironmentVariableW(L"POWERDOCK_DIAGNOSTICS_SMOKE", nullptr, 0) > 0)
     {
         RaiseException(0xE0005044, EXCEPTION_NONCONTINUABLE, 0, nullptr);

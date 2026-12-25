@@ -4,7 +4,6 @@ pub struct Status {
     pub percent: u8,
     pub flags: u8,
 }
-pub const WAITING: &str = "键盘暂未响应，可能休眠，按键后刷新";
 // The vendor/MIT capture uses a 19-byte command; hidapi pads it to the 20-byte Windows report.
 pub fn vendor_request() -> [u8; 20] {
     let mut packet = [0; 20];
@@ -22,13 +21,13 @@ pub fn parse(bytes: &[u8]) -> Result<Option<Status>, &'static str> {
         return Ok(None);
     }
     if bytes.len() != 20 || bytes[2..5] != [1, 0, 2] {
-        return Err("键盘电量应答格式不符");
+        return Err("Status059");
     }
     if bytes[..19].iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) != bytes[19] {
-        return Err("键盘电量校验失败");
+        return Err("Status060");
     }
     if bytes[5] > 100 {
-        return Err("键盘返回未知电量");
+        return Err("Status061");
     }
     Ok(Some(Status {
         percent: bytes[5],

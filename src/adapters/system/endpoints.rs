@@ -65,17 +65,11 @@ pub(super) fn supplement_endpoints(devices: &mut Vec<Peripheral>) {
         }
     }
     let _apartment = Apartment(initialized);
-    let requested: windows_collections::IIterable<HSTRING> = [
-        "System.Devices.Aep.IsConnected",
-        "System.Devices.Aep.DeviceAddress",
-        "System.Devices.Aep.ContainerId",
-        "System.Devices.Aep.Bluetooth.Le.Appearance",
-        "System.Devices.Aep.Bluetooth.Le.AddressType",
-    ]
-    .into_iter()
-    .map(HSTRING::from)
-    .collect::<Vec<_>>()
-    .into();
+    let requested: windows_collections::IIterable<HSTRING> = crate::discovery::PROPERTIES
+        .into_iter()
+        .map(HSTRING::from)
+        .collect::<Vec<_>>()
+        .into();
     let deadline = Instant::now() + Duration::from_millis(1600);
     let generation = AtomicU64::new(1);
     let operations: Vec<_> = [
@@ -119,26 +113,26 @@ pub(super) fn supplement_info(
     info: &windows::Devices::Enumeration::DeviceInformation,
 ) {
     use windows::Foundation::PropertyType;
-    let connected = endpoint_property(info, "System.Devices.Aep.IsConnected")
+    let connected = endpoint_property(info, crate::discovery::AEP_CONNECTED)
         .filter(|p| p.Type().ok() == Some(PropertyType::Boolean))
         .and_then(|p| p.GetBoolean().ok())
         .unwrap_or(false);
-    let Some(address) = endpoint_property(info, "System.Devices.Aep.DeviceAddress")
+    let Some(address) = endpoint_property(info, crate::discovery::AEP_ADDRESS)
         .filter(|p| p.Type().ok() == Some(PropertyType::String))
         .and_then(|p| p.GetString().ok())
         .and_then(|s| endpoint_address(&s.to_string()))
     else {
         return;
     };
-    let container = endpoint_property(info, "System.Devices.Aep.ContainerId")
+    let container = endpoint_property(info, crate::discovery::AEP_CONTAINER)
         .filter(|p| p.Type().ok() == Some(PropertyType::Guid))
         .and_then(|p| p.GetGuid().ok())
         .and_then(guid_key);
-    let kind = endpoint_property(info, "System.Devices.Aep.Bluetooth.Le.Appearance")
+    let kind = endpoint_property(info, crate::discovery::AEP_APPEARANCE)
         .filter(|p| p.Type().ok() == Some(PropertyType::UInt16))
         .and_then(|p| p.GetUInt16().ok())
         .map_or(Kind::Other, ble_kind);
-    let address_type = endpoint_property(info, "System.Devices.Aep.Bluetooth.Le.AddressType")
+    let address_type = endpoint_property(info, crate::discovery::AEP_ADDRESS_TYPE)
         .filter(|p| p.Type().ok() == Some(PropertyType::UInt8))
         .and_then(|p| p.GetUInt8().ok())
         .and_then(|value| match value {
@@ -161,7 +155,7 @@ pub(super) fn supplement_info(
                 name: info
                     .Name()
                     .map(|s| s.to_string().chars().take(64).collect())
-                    .unwrap_or_else(|_| "蓝牙设备".into()),
+                    .unwrap_or_else(|_| crate::i18n::text("Status024")),
                 container,
                 kind,
                 connected_hint: connected,

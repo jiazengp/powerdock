@@ -88,7 +88,9 @@ impl State {
         }
         let Some(output) = destination.get_mut(..packet.len()) else {
             self.retire();
-            return Err(message("invalid_reply: HID++ input buffer too short"));
+            return Err(message(
+                "invalid_reply: wireless HID input buffer too short",
+            ));
         };
         output.copy_from_slice(&packet);
         Ok(packet.len())
@@ -131,10 +133,10 @@ fn message(text: &str) -> BoxError {
 }
 fn win_error(error: windows::core::Error) -> String {
     match error.code().0 as u32 {
-        0x80070005 => "access_denied: HID++ collection access denied",
-        0x80070020 => "busy: HID++ collection is exclusively open",
-        0x80070002 | 0x8007048f | 0x80070490 => "disconnected: HID++ collection unavailable",
-        _ => "invalid_reply: Windows HID++ operation failed",
+        0x80070005 => "access_denied: wireless HID collection access denied",
+        0x80070020 => "busy: wireless HID collection is exclusively open",
+        0x80070002 | 0x8007048f | 0x80070490 => "disconnected: wireless HID collection unavailable",
+        _ => "invalid_reply: Windows HID operation failed",
     }
     .into()
 }
@@ -174,10 +176,10 @@ async fn until<T>(
     pin_mut!(operation);
     loop {
         if !state.active() {
-            return Err("cancelled: HID++ transport retired".into());
+            return Err("cancelled: transport retired".into());
         }
         if Instant::now() >= deadline {
-            return Err("timeout: HID++ output report deadline".into());
+            return Err("timeout: output report deadline".into());
         }
         let check = futures_timer::Delay::new(
             CHECK_EVERY.min(deadline.saturating_duration_since(Instant::now())),
@@ -186,8 +188,8 @@ async fn until<T>(
         pin_mut!(check);
         select_biased! {
             result = operation => {
-                if !state.active() { return Err("cancelled: HID++ late output completion".into()); }
-                if Instant::now() >= deadline { return Err("timeout: HID++ late output completion".into()); }
+                if !state.active() { return Err("cancelled: late output completion".into()); }
+                if Instant::now() >= deadline { return Err("timeout: late output completion".into()); }
                 return result;
             },
             _ = check => {},
@@ -217,13 +219,13 @@ impl RawHidChannel for Transport {
     }
     async fn write_report(&self, src: &[u8]) -> Result<usize, BoxError> {
         if !self.state.active() {
-            return Err(message("disconnected: HID++ transport retired"));
+            return Err(message("disconnected: transport retired"));
         }
         let endpoint = self
             .endpoints
             .iter()
             .find(|e| e.route.accepts(src))
-            .ok_or_else(|| message("unsupported: HID++ report ID/length not declared"))?;
+            .ok_or_else(|| message("unsupported: report ID/length not declared"))?;
         let report = endpoint
             .device
             .CreateOutputReportById(u16::from(endpoint.route.id()))
@@ -254,14 +256,14 @@ impl RawHidChannel for Transport {
         .await
         .map_err(|e| message(&e))?;
         if count as usize != src.len() {
-            return Err(message("invalid_reply: incomplete HID++ output report"));
+            return Err(message("invalid_reply: incomplete output report"));
         }
         guard.lease.armed = false;
         Ok(count as usize)
     }
     async fn get_report_descriptor(&self, _: &mut [u8]) -> Result<usize, BoxError> {
         Err(message(
-            "unsupported: HID++ descriptor must be verified before channel construction",
+            "unsupported: descriptor must be verified before channel construction",
         ))
     }
 }

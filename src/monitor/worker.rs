@@ -34,12 +34,7 @@ fn next_connection_retry(
 }
 
 pub(super) fn transfer_link_observation(sample: &mut Sample, link: &system::Link) {
-    if sample.result.is_ok()
-        && matches!(
-            sample.source,
-            Source::BluetoothGatt | Source::Windows | Source::Sennheiser
-        )
-    {
+    if sample.result.is_ok() && sample.evidence_scope == crate::battery::EvidenceScope::OsProfile {
         sample.components = link.components.clone();
         sample.value_observation = link.observation;
     }
@@ -163,7 +158,7 @@ impl Worker {
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_else(|| target.id()),
             Target::Mchose(d) => d.container.clone().unwrap_or_else(|| target.id()),
-            Target::Keyboard(t) => t.device.container.clone().unwrap_or_else(|| target.id()),
+            Target::MchoseKeyboard(t) => t.device.container.clone().unwrap_or_else(|| target.id()),
             Target::Hidpp(t) => t
                 .device
                 .container

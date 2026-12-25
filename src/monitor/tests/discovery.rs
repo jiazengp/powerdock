@@ -194,7 +194,7 @@ fn yjx_routes_share_policy_source_and_identity_transport() {
     assert!(!wired.direct_reader_enabled(&p));
 }
 #[test]
-fn brand_candidate_is_not_starved_by_history_only_metadata() {
+fn protocol_candidate_is_not_starved_by_history_only_metadata() {
     let mut targets: Vec<_> = (0..battery::MAX_DEVICES)
         .map(|i| {
             let mut p = system::Peripheral::test_paired(&format!("old-{i}"), false);
@@ -221,6 +221,7 @@ fn brand_candidate_is_not_starved_by_history_only_metadata() {
 fn sennheiser_components_survive_worker_publication() {
     let mut sample = target("headset", "sdp-route").sample();
     sample.source = Source::Sennheiser;
+    sample.evidence_scope = battery::EvidenceScope::OsProfile;
     sample.result = Ok(battery::Reading {
         value: battery::Value::reported(65),
         kind: Kind::Headset,
@@ -259,7 +260,7 @@ fn revoked_keyboard_profile_is_rejected_at_worker_execution_boundary() {
         feature_bytes: 0,
         node: 0,
     };
-    let target = Target::Keyboard(Box::new(CompositeTarget {
+    let target = Target::MchoseKeyboard(Box::new(CompositeTarget {
         device: d,
         windows: None,
         standard: None,
@@ -425,11 +426,13 @@ fn duplicate_transport_does_not_consume_the_last_unique_device_slot() {
     assert!(targets.contains(&usb_b));
     assert!(targets.contains(&last));
     assert!(!targets.contains(&target("a", "rf-a")));
-    assert!(
-        targets[..2]
-            .iter()
-            .all(|t| matches!(t, Target::Mchose(d) if mchose::profiles::mouse_wired(d)))
-    );
+    assert!(targets[..2].iter().all(|t| {
+        matches!(
+            t,
+            Target::Mchose(d)
+                if mchose::mouse_capabilities(d).is_some_and(|c| c.wired)
+        )
+    }));
 }
 #[test]
 fn hotplug_matches_only_the_affected_interface_and_detects_path_replacement() {

@@ -171,6 +171,7 @@ impl SlotEvidence {
             id: self.endpoint_id(receiver),
             name: format!("Logitech {:04X}", self.pairing.wpid),
             source: Source::LogitechHidpp,
+            evidence_scope: crate::battery::EvidenceScope::Device,
             kind: self.reading.kind,
             connection: Some(self.reading.connected),
             at: self.received.0,

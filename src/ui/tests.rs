@@ -4,6 +4,34 @@ use super::*;
 mod contract;
 
 #[test]
+fn full_ui_pages_replace_a_lightweight_compact_process() {
+    assert!(window::replaces_compact_ui(true, 0));
+    assert!(window::replaces_compact_ui(true, 1));
+    assert!(window::replaces_compact_ui(true, 2));
+    assert!(!window::replaces_compact_ui(true, 3));
+    assert!(!window::replaces_compact_ui(false, 0));
+}
+
+#[test]
+fn opening_ui_refreshes_only_without_a_fresh_reading() {
+    let mut app = app();
+    let now = settings::now();
+    assert!(!window::needs_open_refresh(&app.devices, now));
+
+    let stale = now.saturating_sub(battery::FRESH_FOR.as_secs() + 1);
+    for device in &mut app.devices {
+        if let Some((reading, _)) = device.last.take() {
+            device.last = Some((reading, stale));
+        }
+        device.value_clock = std::time::Instant::now();
+    }
+    assert!(window::needs_open_refresh(&app.devices, now));
+
+    app.devices.clear();
+    assert!(window::needs_open_refresh(&app.devices, now));
+}
+
+#[test]
 fn compact_snapshots_keep_independent_preferences_without_devices() {
     let mut app = app();
     app.devices.clear();
@@ -266,7 +294,7 @@ pub(super) fn app() -> App {
         busy: false,
         dark: false,
         demo: true,
-        window_mode: false,
+        preview_theme: None,
         headless: true,
         generation: Arc::new(AtomicU64::new(1)),
         latest: Arc::new(Mutex::new(None)),
@@ -275,6 +303,7 @@ pub(super) fn app() -> App {
         last_manual: None,
         dpi: 96,
         child: None,
+        compact_ui: false,
         ui: null_mut(),
         page: 0,
         updates: updates::Controller::new(true, &config.updates),
@@ -420,7 +449,7 @@ fn tray_withholds_the_previous_icon_while_rescanning() {
 }
 
 #[test]
-fn old_cli_fields_preserve_precision_and_read_only_requests_enqueue_no_hardware_work() {
+fn snapshot_battery_fields_preserve_precision_without_legacy_duplicates() {
     let mut app = app();
     let (tx, rx) = mpsc::sync_channel(4);
     app.tx = Some(tx);
@@ -444,11 +473,23 @@ fn old_cli_fields_preserve_precision_and_read_only_requests_enqueue_no_hardware_
         .iter()
         .find(|d| d["id"] == app.devices[0].id)
         .unwrap();
-    assert!(coarse["percent"].is_null());
-    assert_eq!(coarse["available"], false);
+    for key in [
+        "percent",
+        "available",
+        "power",
+        "battery_tone",
+        "source_cache",
+        "connected",
+        "observed_at",
+        "status_observed_at",
+        "measurement_at",
+    ] {
+        assert!(coarse.get(key).is_none(), "legacy device field {key}");
+    }
     assert_eq!(coarse["battery"]["value_kind"], "ordinal");
     assert_eq!(coarse["battery"]["level"], "low");
     assert_eq!(coarse["battery"]["schema_version"], 1);
+    assert!(coarse["battery"].get("percent").is_none());
     for order in [settings::SortOrder::Asc, settings::SortOrder::Desc] {
         app.config.sort_order = order;
         app.state_snapshot(true);
@@ -465,9 +506,9 @@ fn old_cli_fields_preserve_precision_and_read_only_requests_enqueue_no_hardware_
         .iter()
         .find(|d| d["id"] == app.devices[0].id)
         .unwrap();
-    assert!(estimated["percent"].is_null());
-    assert_eq!(estimated["available"], false);
     assert_eq!(estimated["battery"]["value_kind"], "estimated_percent");
+    assert_eq!(estimated["battery"]["percent"], 1);
+    assert_eq!(estimated["battery"]["display"], "≈1%");
     app.devices[1].error = Some("temporary failure".into());
     let state = app.state_snapshot(true);
     let old = state["devices"]
@@ -476,8 +517,8 @@ fn old_cli_fields_preserve_precision_and_read_only_requests_enqueue_no_hardware_
         .iter()
         .find(|d| d["id"] == app.devices[1].id)
         .unwrap();
-    assert_eq!(old["percent"], 68);
-    assert_eq!(old["available"], false);
+    assert_eq!(old["battery"]["percent"], 68);
+    assert!(old["battery"]["observed_at"].is_number());
     assert_eq!(old["battery"]["freshness"], "last_known");
     assert_eq!(old["battery"]["fresh"], false);
 }
@@ -505,7 +546,7 @@ fn hidpp_snapshots_expose_the_same_reader_key_as_provider_controls() {
     );
 }
 #[test]
-fn inactive_power_preserves_legacy_enum_and_rich_state() {
+fn inactive_power_is_preserved_in_battery_state() {
     let mut app = app();
     let id = app.devices[0].id.clone();
     app.devices[0].last.as_mut().unwrap().0.power = battery::Power::Inactive;
@@ -516,8 +557,8 @@ fn inactive_power_preserves_legacy_enum_and_rich_state() {
         .iter()
         .find(|d| d["id"] == id)
         .unwrap();
-    assert_eq!(device["power"], "Unknown");
     assert_eq!(device["battery"]["power"], "Inactive");
+    assert!(device.get("power").is_none());
 }
 pub(super) fn capacity_devices(app: &App, limit: usize) -> Vec<Tracked> {
     let base = app.devices[0].clone();
@@ -578,7 +619,7 @@ fn full_active_snapshot_and_larger_paged_snapshots_fit_their_ipc_budgets() {
                 "stale_revision"
             );
             let mut changed = devices.clone();
-            changed[0]["percent"] = serde_json::json!(6);
+            changed[0]["battery"]["percent"] = serde_json::json!(6);
             assert_eq!(
                 agent::devices_page(&changed, Some(token), 32, true, None, false)["error"]["code"],
                 "stale_revision"

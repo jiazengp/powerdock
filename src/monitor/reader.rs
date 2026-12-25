@@ -130,7 +130,10 @@ impl Reader {
         policy: &settings::ProviderPreferences,
     ) -> Result<battery::Reading, ReadError> {
         if !target.direct_reader_enabled(policy) {
-            return Err(ReadError::new(Failure::Unsupported, "电量读取器已关闭"));
+            return Err(ReadError::from_status(
+                Failure::Unsupported,
+                "ReaderDisabled",
+            ));
         }
         #[cfg(test)]
         if let Some(script) = &mut self.script {
@@ -168,6 +171,7 @@ impl Reader {
                                     .as_ref()
                                     .is_some_and(local_hid::Session::subscribed);
                                 sample.source = Source::LocalHid;
+                                sample.evidence_scope = crate::battery::EvidenceScope::Endpoint;
                                 sample.value_observation = Some(observation.observed);
                                 observation.reading
                             })
@@ -215,10 +219,14 @@ impl Reader {
                         std::time::Instant::now() + Duration::from_secs(2),
                     )
                 } else {
-                    Err("unsupported: SteelSeries reader disabled".into())
+                    Err(ReadError::from_status(
+                        Failure::Unsupported,
+                        "ReaderDisabled",
+                    ))
                 };
                 if result.is_ok() {
                     sample.source = Source::SteelSeries;
+                    sample.evidence_scope = crate::battery::EvidenceScope::Endpoint;
                     self.link = system::Link::default();
                 }
                 self.fallback(result, t, sample, epoch, expected, policy)
@@ -227,7 +235,10 @@ impl Reader {
                 if let Some(identity) = &self.hidpp_identity {
                     sample.identity = identity.clone();
                 }
-                let mut result = Err("unsupported: HID++ reader disabled".into());
+                let mut result = Err(ReadError::from_status(
+                    Failure::Unsupported,
+                    "ReaderDisabled",
+                ));
                 if policy.source(Source::LogitechHidpp) {
                     result = if self.hidpp_session.is_none() {
                         match hidpp::Session::open(&t.device) {
@@ -235,7 +246,7 @@ impl Reader {
                                 self.hidpp_session = Some(session);
                                 Ok(())
                             }
-                            Err(error) => Err(error),
+                            Err(error) => Err(ReadError::from(error)),
                         }
                     } else {
                         Ok(())
@@ -243,11 +254,15 @@ impl Reader {
                     .and_then(|()| {
                         self.hidpp_session
                             .as_ref()
-                            .ok_or_else(|| String::from("HID++ session unavailable"))?
+                            .ok_or_else(|| {
+                                ReadError::from_status(Failure::Unsupported, "Status052")
+                            })?
                             .query(epoch, expected)
+                            .map_err(ReadError::from)
                     })
                     .map(|observation| {
                         sample.source = Source::LogitechHidpp;
+                        sample.evidence_scope = crate::battery::EvidenceScope::Device;
                         // A successful dedicated reader no longer needs the
                         // fallback's GATT subscriptions or health interval.
                         self.link = system::Link::default();
@@ -271,37 +286,32 @@ impl Reader {
                     }
                     if result
                         .as_ref()
-                        .is_err_and(|error| error.starts_with("disconnected:"))
+                        .is_err_and(|error| error.code() == Failure::Disconnected)
                     {
                         sample.connection = Some(false);
                     }
-                    return result.map_err(ReadError::from);
+                    return result;
                 }
-                self.fallback(
-                    result.map_err(ReadError::from),
-                    t,
-                    sample,
-                    epoch,
-                    expected,
-                    policy,
-                )
+                self.fallback(result, t, sample, epoch, expected, policy)
             }
             Target::Mchose(d) => (|| {
                 if self.session.is_none() {
                     self.session = Some(mchose::Session::open(d)?);
                 }
-                self.session.as_ref().ok_or("设备会话不可用")?.query(
-                    &mut sample.connection,
-                    epoch,
-                    expected,
-                )
+                self.session
+                    .as_ref()
+                    .ok_or_else(|| ReadError::from_status(Failure::Unsupported, "Status052"))?
+                    .query(&mut sample.connection, epoch, expected)
             })(),
-            Target::Keyboard(t) => {
+            Target::MchoseKeyboard(t) => {
                 let primary_enabled = policy.keyboard_device_enabled(&t.device);
                 let result = if primary_enabled {
                     mchose::query_keyboard(&t.device, epoch, expected)
                 } else {
-                    Err(ReadError::new(Failure::Unsupported, "电量读取器已关闭"))
+                    Err(ReadError::from_status(
+                        Failure::Unsupported,
+                        "ReaderDisabled",
+                    ))
                 };
                 if result.is_ok() {
                     self.link = system::Link::default();
@@ -332,14 +342,17 @@ impl Reader {
                 if self.apartment.0 {
                     d.query(
                         &mut self.link,
-                        &mut sample.source,
-                        &mut sample.connection,
+                        system::ReadOutput {
+                            source: &mut sample.source,
+                            evidence_scope: &mut sample.evidence_scope,
+                            connection: &mut sample.connection,
+                        },
                         epoch,
                         expected,
                         policy,
                     )
                 } else {
-                    Err("无法初始化系统设备访问".into())
+                    Err(ReadError::from_status(Failure::Unsupported, "Status077"))
                 }
             }
         }
@@ -362,8 +375,11 @@ impl Reader {
         {
             result = p.query(
                 &mut self.link,
-                &mut sample.source,
-                &mut sample.connection,
+                system::ReadOutput {
+                    source: &mut sample.source,
+                    evidence_scope: &mut sample.evidence_scope,
+                    connection: &mut sample.connection,
+                },
                 epoch,
                 expected,
                 policy,
@@ -379,6 +395,7 @@ impl Reader {
             && let Some(d) = &target.standard
         {
             sample.source = Source::HidStandard;
+            sample.evidence_scope = crate::battery::EvidenceScope::Endpoint;
             result = d.query(epoch, expected);
             if local && result.is_ok() && d.associated {
                 sample.identity_endpoint = Some(d.id.clone());

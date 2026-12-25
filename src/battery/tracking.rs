@@ -6,6 +6,7 @@ pub struct Tracked {
     pub id: String,
     pub name: String,
     pub source: Source,
+    pub evidence_scope: EvidenceScope,
     pub kind: Kind,
     pub connection: Option<bool>,
     pub observed_at: u64,
@@ -21,12 +22,14 @@ impl Tracked {
     pub fn update(sample: Sample, previous: Option<&Self>) -> Self {
         let connection = sample.connection_status();
         let kind = sample.result.as_ref().map_or(sample.kind, |r| r.kind);
-        let source = if sample.result.is_err() {
+        let (source, evidence_scope) = if sample.result.is_err() {
             previous
                 .filter(|p| p.last.is_some())
-                .map_or(sample.source, |p| p.source)
+                .map_or((sample.source, sample.evidence_scope), |p| {
+                    (p.source, p.evidence_scope)
+                })
         } else {
-            sample.source
+            (sample.source, sample.evidence_scope)
         };
         let (value_at, sampled_value_clock) = sample
             .value_observation
@@ -66,7 +69,7 @@ impl Tracked {
             Ok(reading) if reading.linked() => (Some((reading, value_at)), None),
             Ok(_) => (
                 previous.and_then(|p| p.last.clone()),
-                Some("连接状态未确认".into()),
+                Some(ReadError::from_status(Failure::ReadFailed, "Status054")),
             ),
             Err(error) => (previous.and_then(|p| p.last.clone()), Some(error)),
         };
@@ -74,6 +77,7 @@ impl Tracked {
             id: sample.id,
             name: sample.name,
             source,
+            evidence_scope,
             components,
             observed_at: sample.at,
             kind,
@@ -119,8 +123,8 @@ impl Tracked {
         self.last_known(now)
             .filter(|r| self.error.is_none() && self.connection == Some(true) && r.connected)
     }
-    /// Legacy consumers may display a recent last-known value, but must still check
-    /// available/fresh before comparing or notifying.
+    /// Consumers may display a recent last-known value, but must still check that it
+    /// is available and fresh before comparing or notifying.
     pub fn last_known(&self, now: u64) -> Option<&Reading> {
         self.last
             .as_ref()
@@ -137,9 +141,11 @@ impl Tracked {
             "presence":match value { Value::NoBattery => "absent", Value::Unknown => "unknown", _ => "present" },
             "power":reading.map(|r|r.power), "fresh":usable,
             "freshness":if usable {"fresh"} else if reading.is_some() {"last_known"} else {"unavailable"},
+            "observed_at":self.last.as_ref().map(|(_, at)| *at),
+            "tone":self.battery_tone(now),
             "external_power":"unknown", "activity":"unknown",
             "connection":self.connection,
-            "evidence_scope":if self.source==Source::MchoseKeyboard {"receiver"} else if matches!(self.source,Source::HidStandard|Source::SteelSeries|Source::VendorHidStatus|Source::LocalHid) {"endpoint"} else if matches!(self.source,Source::Windows|Source::BluetoothGatt|Source::Sennheiser) {"os_profile"} else {"device"},
+            "evidence_scope":self.evidence_scope.as_str(),
             "source":self.source,
             "source_cache":self.source == Source::Windows,
             "attempted_at":self.observed_at,"received_at":self.received_at,"last_success_at":self.received_at,

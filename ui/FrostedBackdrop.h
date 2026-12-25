@@ -5,7 +5,7 @@
 
 namespace winrt::PowerDockUI::implementation
 {
-Microsoft::UI::Xaml::Media::SystemBackdrop CreateWindowAcrylicBackdrop();
+Microsoft::UI::Xaml::Media::SystemBackdrop CreateWindowAcrylicBackdrop(bool keepAcrylic = false);
 void InitializeFrostedBackdrop(Microsoft::UI::Xaml::Controls::Border const &host,
                                Microsoft::UI::Xaml::FrameworkElement const &sourceHost,
                                Microsoft::UI::Xaml::FrameworkElement const &source);

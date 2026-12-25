@@ -18,14 +18,11 @@ const REPLY_BYTES: usize = BATTERY_HEADER.len() + 2;
 fn parse(reply: &[u8]) -> Result<Reading, ReadError> {
     // WinRT returns the received bytes. The native HID API pads to the descriptor length.
     if !matches!(reply.len(), REPLY_BYTES | REPORT_BYTES) || !reply.starts_with(&BATTERY_HEADER) {
-        return Err(ReadError::new(
-            Failure::InvalidReply,
-            "键盘电量应答格式不符",
-        ));
+        return Err(ReadError::from_status(Failure::InvalidReply, "Status059"));
     }
     let percent = reply[BATTERY_HEADER.len()];
     if percent > 100 {
-        return Err(ReadError::new(Failure::InvalidReply, "键盘返回未知电量"));
+        return Err(ReadError::from_status(Failure::InvalidReply, "Status061"));
     }
     let flags = reply[BATTERY_HEADER.len() + 1];
     let power = if flags == 0x10 {
@@ -64,7 +61,7 @@ pub(super) fn query(
         || report.Id().ok() != Some(REPORT_ID)
         || report.Data().and_then(|data| data.Length()).ok() != Some(REPORT_BYTES as u32)
     {
-        return Err(ReadError::new(Failure::Unsupported, "键盘接口未经验证"));
+        return Err(ReadError::from_status(Failure::Unsupported, "Status058"));
     }
 
     let mut bytes = [0; REPORT_BYTES];

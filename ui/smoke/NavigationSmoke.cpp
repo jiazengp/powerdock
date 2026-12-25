@@ -243,15 +243,16 @@ void MainWindow::AdvanceNavigationSmoke()
         original.Insert(L"locale", JsonValue::CreateStringValue(self->locale));
         auto state = JsonObject::Parse(
             L"{\"version\":1,\"devices\":[{\"id\":\"i18n-mouse\",\"name\":\"Mouse "
-            L"%{percent}\",\"kind\":\"mouse\",\"percent\":15,\"available\":true,\"power\":"
-            L"\"Battery\"}]}");
+            L"%{percent}\",\"kind\":\"mouse\",\"battery\":{\"value_kind\":\"reported_percent\","
+            L"\"percent\":15,\"display\":\"15%\",\"fresh\":true,\"presence\":\"present\","
+            L"\"power\":\"Battery\",\"source_cache\":false,\"tone\":\"normal\"}}]}");
         const auto devices = state.GetNamedArray(L"devices");
         const auto first = devices.GetAt(0).GetObject();
         first.Insert(L"display_kind", JsonValue::CreateStringValue(L"headset"));
         first.Insert(L"kind_settings",
                      JsonObject::Parse(L"{\"choice\":\"headset\",\"token\":\"1\"}"));
         devices.Append(JsonObject::Parse(
-            LR"({"id":"same-name-peer","name":"Mouse %{percent}","kind":"other","percent":30,"available":true,"kind_settings":{"choice":"auto","token":"2","connection_only":true}})"));
+            LR"({"id":"same-name-peer","name":"Mouse %{percent}","kind":"other","battery":{"value_kind":"reported_percent","percent":30,"display":"30%","fresh":true,"presence":"present","power":"Battery","source_cache":false,"tone":"normal"},"kind_settings":{"choice":"auto","token":"2","connection_only":true}})"));
         state.Insert(L"read_budget", JsonObject::Parse(L"{\"budget_deferred\":2}"));
         for (auto const &language : {L"en-US", L"zh-CN", L"en-US"})
         {

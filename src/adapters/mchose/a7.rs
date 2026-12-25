@@ -1,10 +1,18 @@
+use crate::battery::{Failure, ReadError};
 use serde::{Deserialize, Serialize};
 
-pub const BUSY: &str = "鼠标暂未响应，移动鼠标后会自动刷新";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
     Busy,
     Invalid(&'static str),
+}
+impl ParseError {
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Busy => "Status028",
+            Self::Invalid(key) => key,
+        }
+    }
 }
 impl From<&'static str> for ParseError {
     fn from(value: &'static str) -> Self {
@@ -13,10 +21,17 @@ impl From<&'static str> for ParseError {
 }
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Busy => BUSY,
-            Self::Invalid(message) => message,
-        })
+        f.write_str(&crate::i18n::text(self.key()))
+    }
+}
+impl From<ParseError> for ReadError {
+    fn from(error: ParseError) -> Self {
+        let key = error.key();
+        let code = match error {
+            ParseError::Busy => Failure::Busy,
+            ParseError::Invalid(_) => Failure::InvalidReply,
+        };
+        Self::from_status(code, key)
     }
 }
 
@@ -61,11 +76,11 @@ pub fn parse(frame: &[u8]) -> Result<Option<Reading>, ParseError> {
         return Ok(None);
     }
     if frame[1] != 1 || frame[6] != 0 || frame[7] != 0 {
-        return Err("电量应答版本或事务字段不匹配".into());
+        return Err("Status063".into());
     }
     let size = frame[3] as usize;
     if 8 + size > frame.len() {
-        return Err("电量应答长度无效".into());
+        return Err("Status066".into());
     }
     // This receiver emits a one-byte FF negative acknowledgement without a CRC,
     // even though its flags request CRC for normal data. It is never a Reading.
@@ -74,15 +89,15 @@ pub fn parse(frame: &[u8]) -> Result<Option<Reading>, ParseError> {
     }
     if frame[2] & 1 != 0 {
         if 8 + size >= frame.len() {
-            return Err("电量应答缺少校验".into());
+            return Err("Status064".into());
         }
         let xor = frame[2..8 + size].iter().fold(0, |sum, byte| sum ^ byte);
         if xor != frame[8 + size] {
-            return Err("电量应答校验失败".into());
+            return Err("Status062".into());
         }
     }
     if size < 14 || frame[8..10] != [0x37, 0x38] || frame[20] > 100 {
-        return Err("电量应答身份或数值无效".into());
+        return Err("Status065".into());
     }
     // The actual A7 V3 Pro reports 0x4026; this field is not the shell model ID.
     Ok(Some(Reading {
@@ -154,7 +169,7 @@ mod tests {
     fn data_checksum_is_still_strict() {
         let mut frame = capture();
         frame[24] ^= 1;
-        assert_eq!(parse(&frame), Err(ParseError::Invalid("电量应答校验失败")));
+        assert_eq!(parse(&frame), Err(ParseError::Invalid("Status062")));
     }
     #[test]
     fn unrelated_input_is_not_battery() {

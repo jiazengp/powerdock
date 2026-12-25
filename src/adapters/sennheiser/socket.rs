@@ -1,5 +1,6 @@
 //! Nonblocking RFCOMM I/O bounded by the caller deadline and generation.
 use super::*;
+use crate::battery::{Failure, ReadError};
 
 pub(super) struct Winsock;
 impl Drop for Winsock {
@@ -19,20 +20,21 @@ impl Drop for Socket {
         }
     }
 }
-pub(super) fn net_error(context: &str) -> String {
+pub(super) fn net_error(key: &'static str) -> ReadError {
     // SAFETY: reads the calling thread's last Winsock error; no pointers are involved.
-    format!("{context}：WinSock {}", unsafe { WSAGetLastError() })
+    let code = unsafe { WSAGetLastError() };
+    ReadError::from_status_detail(Failure::ReadFailed, key, format!("WinSock {code}"))
 }
 pub(super) fn active(
     deadline: Instant,
     generation: &AtomicU64,
     expected: u64,
-) -> Result<(), String> {
+) -> Result<(), ReadError> {
     if generation.load(Ordering::Acquire) != expected {
-        return Err("设备会话已变更".into());
+        return Err(ReadError::from_status(Failure::Cancelled, "Status051"));
     }
     if Instant::now() >= deadline {
-        return Err("耳机电量查询超时".into());
+        return Err(ReadError::from_status(Failure::Timeout, "Status091"));
     }
     Ok(())
 }
@@ -43,7 +45,7 @@ impl Socket {
         deadline: Instant,
         generation: &AtomicU64,
         expected: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), ReadError> {
         loop {
             active(deadline, generation, expected)?;
             let mut ready = FD_SET {
@@ -70,10 +72,10 @@ impl Socket {
                 )
             };
             if rc == SOCKET_ERROR {
-                return Err(net_error("等待耳机通道失败"));
+                return Err(net_error("Status094"));
             }
             if failed.fd_count > 0 {
-                return Err(net_error("耳机通道不可用"));
+                return Err(net_error("Status093"));
             }
             if ready.fd_count > 0 {
                 return Ok(());
@@ -86,7 +88,7 @@ impl Socket {
         deadline: Instant,
         generation: &AtomicU64,
         expected: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), ReadError> {
         let mut offset = 0;
         while offset < bytes.len() {
             active(deadline, generation, expected)?;
@@ -105,7 +107,7 @@ impl Socket {
             } else if n == SOCKET_ERROR && unsafe { WSAGetLastError() } == WSAEWOULDBLOCK {
                 self.wait(true, deadline, generation, expected)?;
             } else {
-                return Err(net_error("发送耳机只读查询失败"));
+                return Err(net_error("Status098"));
             }
         }
         Ok(())
@@ -116,7 +118,7 @@ impl Socket {
         deadline: Instant,
         generation: &AtomicU64,
         expected: u64,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, ReadError> {
         loop {
             active(deadline, generation, expected)?;
             // SAFETY: buffer is a live writable slice and its length is passed exactly to recv.
@@ -125,11 +127,11 @@ impl Socket {
                 return Ok(n as usize);
             }
             if n == 0 {
-                return Err("耳机已关闭控制通道".into());
+                return Err(ReadError::from_status(Failure::Disconnected, "Status085"));
             }
             // SAFETY: reads the calling thread's last Winsock error; no pointers are involved.
             if unsafe { WSAGetLastError() } != WSAEWOULDBLOCK {
-                return Err(net_error("读取耳机状态失败"));
+                return Err(net_error("Status097"));
             }
             self.wait(false, deadline, generation, expected)?;
         }

@@ -16,6 +16,22 @@ pub(super) enum UsageMatch {
     VendorDefinedNonZero,
 }
 
+impl UsageMatch {
+    fn rejection(self, device: &Device) -> Option<Reason> {
+        match self {
+            Self::Exact { page, usage: _ } if device.usage_page != page => {
+                Some(Reason::UsagePageMismatch)
+            }
+            Self::VendorDefinedNonZero if device.usage_page < 0xff00 => {
+                Some(Reason::UsagePageMismatch)
+            }
+            Self::Exact { usage, .. } if device.usage != usage => Some(Reason::UsageMismatch),
+            Self::VendorDefinedNonZero if device.usage == 0 => Some(Reason::UsageMismatch),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ReportLength {
     Any,
@@ -30,6 +46,64 @@ impl ReportLength {
             Self::Exact(expected) => bytes == expected,
             Self::Either(first, second) => bytes == first || bytes == second,
         }
+    }
+
+    fn from_slices(lengths: &[u16]) -> Self {
+        match lengths {
+            [] => Self::Any,
+            [length] => Self::Exact(*length),
+            [first, second] => Self::Either(*first, *second),
+            _ => panic!("protocol length list has more than two entries"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DescriptorMatch {
+    usage: UsageMatch,
+    input: ReportLength,
+    output: ReportLength,
+    feature_bytes: Option<u16>,
+}
+
+impl DescriptorMatch {
+    pub(super) fn from_slices(
+        usage: UsageMatch,
+        input: &[u16],
+        output: &[u16],
+        feature_bytes: Option<u16>,
+    ) -> Self {
+        Self {
+            usage,
+            input: ReportLength::from_slices(input),
+            output: ReportLength::from_slices(output),
+            feature_bytes,
+        }
+    }
+
+    fn rejection(&self, device: &Device) -> Option<Reason> {
+        self.usage
+            .rejection(device)
+            .or_else(|| self.shape_rejection(device))
+    }
+
+    fn shape_rejection(&self, device: &Device) -> Option<Reason> {
+        if !self.input.accepts(device.input_bytes) {
+            Some(Reason::InputLengthMismatch)
+        } else if !self.output.accepts(device.output_bytes) {
+            Some(Reason::OutputLengthMismatch)
+        } else if self
+            .feature_bytes
+            .is_some_and(|expected| device.feature_bytes != expected)
+        {
+            Some(Reason::FeatureLengthMismatch)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn accepts(&self, device: &Device) -> bool {
+        self.rejection(device).is_none()
     }
 }
 
@@ -64,31 +138,20 @@ impl MatchSpec {
     }
 
     fn rejection(&self, device: &Device) -> Option<Reason> {
-        let (page_matches, usage_matches) = match self.usage {
-            UsageMatch::Exact { page, usage } => (device.usage_page == page, device.usage == usage),
-            UsageMatch::VendorDefinedNonZero => (device.usage_page >= 0xff00, device.usage != 0),
-        };
-        if !page_matches {
-            Some(Reason::UsagePageMismatch)
-        } else if !usage_matches {
-            Some(Reason::UsageMismatch)
-        } else if self
-            .interface
-            .is_some_and(|interface| !matches_interface(&device.path, interface))
-        {
-            Some(Reason::InterfaceMismatch)
-        } else if !self.input.accepts(device.input_bytes) {
-            Some(Reason::InputLengthMismatch)
-        } else if !self.output.accepts(device.output_bytes) {
-            Some(Reason::OutputLengthMismatch)
-        } else if self
-            .feature_bytes
-            .is_some_and(|expected| device.feature_bytes != expected)
-        {
-            Some(Reason::FeatureLengthMismatch)
-        } else {
-            None
-        }
+        self.usage.rejection(device).or_else(|| {
+            self.interface
+                .is_some_and(|interface| !matches_interface(&device.path, interface))
+                .then_some(Reason::InterfaceMismatch)
+                .or_else(|| {
+                    DescriptorMatch {
+                        usage: self.usage,
+                        input: self.input,
+                        output: self.output,
+                        feature_bytes: self.feature_bytes,
+                    }
+                    .shape_rejection(device)
+                })
+        })
     }
 }
 

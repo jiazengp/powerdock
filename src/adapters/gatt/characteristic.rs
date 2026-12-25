@@ -1,5 +1,6 @@
 //! Windows characteristic reads, notification cache and subscription teardown.
 use super::*;
+use crate::battery::ReadError;
 use std::sync::Mutex;
 use windows::{
     Devices::Bluetooth::GenericAttributeProfile::{
@@ -74,7 +75,7 @@ impl Characteristic {
         deadline: Instant,
         generation: &AtomicU64,
         expected: u64,
-    ) -> Result<Packet, String> {
+    ) -> Result<Packet, ReadError> {
         if !uncached
             && let Some(packet) = self.latest.lock().ok().and_then(|p| p.clone())
             && packet.clock.elapsed() < crate::battery::FRESH_FOR
@@ -152,7 +153,8 @@ impl Characteristic {
             deadline,
             generation,
             expected,
-        ) == Ok(GattCommunicationStatus::Success);
+        )
+        .is_ok_and(|status| status == GattCommunicationStatus::Success);
         if success {
             self.token = Some(token);
         } else {

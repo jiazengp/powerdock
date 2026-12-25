@@ -36,21 +36,21 @@ static RECEIVERS: OnceLock<Mutex<BTreeMap<String, Weak<SharedReceiver>>>> = Once
 impl SharedReceiver {
     fn register(route: Arc<CollectionGroup>) -> Result<Arc<Self>, String> {
         if route.endpoints.is_empty() || route.endpoints.iter().any(|d| !eligible_collection(d)) {
-            return Err("unsupported: HID++ collection".into());
+            return Err("unsupported: wireless HID collection".into());
         }
         let mut registry = RECEIVERS
             .get_or_init(|| Mutex::new(BTreeMap::new()))
             .lock()
-            .map_err(|_| "busy: HID++ registry")?;
+            .map_err(|_| "busy: wireless HID registry")?;
         registry.retain(|_, weak| weak.strong_count() > 0);
         if let Some(shared) = registry.get(&route.key).and_then(Weak::upgrade) {
             if shared.route != route {
-                return Err("busy: previous HID++ collection session still active".into());
+                return Err("busy: previous wireless HID collection session still active".into());
             }
             return Ok(shared);
         }
         if registry.len() >= REGISTRY_LIMIT {
-            return Err("budget_deferred: HID++ receiver registry".into());
+            return Err("budget_deferred: wireless receiver registry".into());
         }
         let shared = Arc::new(Self {
             route,
@@ -119,7 +119,7 @@ impl SharedReceiver {
                 Err(std::sync::TryLockError::WouldBlock) => {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(_) => return Err("busy: HID++ receiver session".into()),
+                Err(_) => return Err("busy: wireless receiver session".into()),
             }
         };
         let result = (|| {
@@ -132,7 +132,7 @@ impl SharedReceiver {
             let channel = state
                 .channel
                 .as_ref()
-                .ok_or("disconnected: HID++ channel")?
+                .ok_or("disconnected: wireless HID channel")?
                 .clone();
             let value = request(&mut state.devices, channel)?;
             check(generation, expected, deadline)?;
@@ -184,16 +184,16 @@ impl Session {
                 }
                 let cached = devices
                     .get(&DIRECT_INDEX)
-                    .ok_or("disconnected: HID++ slot")?;
+                    .ok_or("disconnected: wireless slot")?;
                 drive(cached.read(&self.id), generation, expected, deadline)
             })
     }
 }
 fn check(generation: &AtomicU64, expected: u64, deadline: Instant) -> Result<(), String> {
     if generation.load(Ordering::Acquire) != expected {
-        Err("cancelled: HID++ transaction generation".into())
+        Err("cancelled: transaction generation".into())
     } else if Instant::now() >= deadline {
-        Err("timeout: HID++ transaction deadline".into())
+        Err("timeout: transaction deadline".into())
     } else {
         Ok(())
     }
@@ -232,7 +232,7 @@ pub(super) fn drive<T, E: Into<String>>(
                 let result: Result<(), String> = result;
                 Err(result
                     .err()
-                    .unwrap_or_else(|| "cancelled: HID++ transaction".into()))
+                    .unwrap_or_else(|| "cancelled: transaction".into()))
             }
         }
     })
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(original.gate_key(), replacement.gate_key());
         assert!(matches!(
             Session::open(&replacement),
-            Err(error) if error == "busy: previous HID++ collection session still active"
+            Err(error) if error == "busy: previous wireless HID collection session still active"
         ));
         drop(old);
         let new = Session::open(&replacement).unwrap();

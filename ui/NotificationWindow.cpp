@@ -108,65 +108,19 @@ void NotificationWindow::UpdateAppearance()
     deviceIcon.UpdateContrast(highContrast, foregroundBrush.Color());
 }
 
-Window NotificationWindow::Show(std::vector<std::wstring> const &arguments)
+Window NotificationWindow::Show(winrt::PowerDockUI::implementation::CommandLine const &options)
 {
-    std::wstring title = L"PowerDock", body, position = L"top-right";
-    std::wstring_view encodedIcon, deviceType;
-    bool primary = false, numberedIcon = false;
-    for (size_t i = 1; i < arguments.size(); ++i)
-    {
-        auto const &arg = arguments[i];
-        if (arg == L"--title" && i + 1 < arguments.size())
-            title = arguments[++i];
-        else if (arg == L"--body" && i + 1 < arguments.size())
-            body = arguments[++i];
-        else if (arg == L"--device-icon" && i + 1 < arguments.size())
-            encodedIcon = arguments[++i];
-        else if (arg == L"--device-type" && i + 1 < arguments.size())
-            deviceType = std::wstring_view{arguments[++i]}.substr(0, 64);
-        else if (arg == L"--numbered-device-icon")
-            numberedIcon = true;
-        else if (arg == L"--host" && i + 1 < arguments.size())
-        {
-            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++i].c_str(), value))
-                // HWND is an opaque handle delivered as a decimal string by the host.
-                // NOLINTNEXTLINE(performance-no-int-to-ptr): Win32 passes handles as integers.
-                host = reinterpret_cast<HWND>(static_cast<uintptr_t>(value));
-        }
-        else if (arg == L"--parent" && i + 1 < arguments.size())
-        {
-            if (unsigned long long value = 0; ::TryParseUnsigned(arguments[++i].c_str(), value) &&
-                                              value <= std::numeric_limits<DWORD>::max())
-                parent = static_cast<DWORD>(value);
-        }
-        else if (arg == L"--reduce-motion")
-            reduced = true;
-        else if (arg == L"--smoke-test")
-            smoke = true;
-        else if (arg == L"--sound")
-            sound = true;
-        else if (arg == L"--position" && i + 1 < arguments.size())
-            position = arguments[++i];
-        else if (arg == L"--duration" && i + 1 < arguments.size())
-            duration = std::clamp(wcstoul(arguments[++i].c_str(), nullptr, 10), 2ul, 30ul);
-        else if (arg == L"--transparency")
-        {
-            if (i + 1 >= arguments.size())
-                throw hresult_invalid_argument(L"Missing background transparency");
-            const auto &value = arguments[++i];
-            wchar_t *end = nullptr;
-            errno = 0;
-            const auto parsed = wcstoul(value.c_str(), &end, 10);
-            if (errno == ERANGE || end == value.c_str() || !end || *end != L'\0' || parsed > 100)
-                throw hresult_invalid_argument(
-                    L"Background transparency must be between 0 and 100");
-            transparencyPercent = parsed;
-        }
-        else if (arg == L"--primary-monitor")
-            primary = true;
-        else if (arg == L"--motion-probe")
-            motionProbe = true;
-    }
+    std::wstring title = options.title, body = options.body, position = options.position;
+    std::wstring_view encodedIcon{options.deviceIcon}, deviceType{options.deviceType};
+    const bool primary = options.primaryMonitor, numberedIcon = options.numberedDeviceIcon;
+    host = options.host;
+    parent = options.parentPid;
+    reduced = options.reducedMotion;
+    smoke = options.smokeTest;
+    sound = options.sound;
+    motionProbe = options.motionProbe;
+    duration = options.duration;
+    transparencyPercent = options.transparencyPercent;
     title.resize(std::min(title.size(), size_t{128}));
     motionProbe = motionProbe && !host && !smoke;
     body.resize(std::min(body.size(), size_t{512}));

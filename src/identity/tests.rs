@@ -41,6 +41,7 @@ fn sample(id: &str, proof: Evidence) -> battery::Sample {
         id: id.into(),
         name: id.into(),
         source: battery::Source::Sennheiser,
+        evidence_scope: battery::EvidenceScope::OsProfile,
         kind: battery::Kind::Headset,
         connection: Some(true),
         at: 100,

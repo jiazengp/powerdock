@@ -89,12 +89,9 @@ pub(super) fn read_connected<T>(
     mut read: impl FnMut(bool) -> Result<T, ReadError>,
 ) -> Result<T, ReadError> {
     let mut error = if connected.contains(&Some(false)) {
-        ReadError::new(Failure::Disconnected, "蓝牙设备未连接 · 系统电量可能是缓存")
+        ReadError::from_status(Failure::Disconnected, "StatusBluetoothDisconnectedCached")
     } else {
-        ReadError::new(
-            Failure::ReadFailed,
-            "Windows 有电量缓存，但无法确认外设当前连接",
-        )
+        ReadError::from_status(Failure::ReadFailed, "Status032")
     };
     for (index, status) in connected.into_iter().enumerate() {
         if status == Some(true) {
@@ -145,9 +142,12 @@ impl Peripheral {
             u16::from_le_bytes(b[6..8].try_into().ok()?),
             b[8..].try_into().ok()?,
         );
-        let filter = HSTRING::from(format!("System.Devices.ContainerId:=\"{{{guid:?}}}\""));
+        let filter = HSTRING::from(format!(
+            "{}{{{guid:?}}}\"",
+            crate::discovery::CONTAINER_ID_FILTER
+        ));
         let keys = [
-            "System.Devices.BatteryLife",
+            crate::discovery::CONTAINER_BATTERY,
             "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2",
         ];
         let requested: windows_collections::IIterable<HSTRING> = keys
@@ -216,24 +216,23 @@ impl Peripheral {
     pub fn query(
         &self,
         link: &mut Link,
-        source: &mut Source,
-        connection: &mut Option<bool>,
+        mut output: ReadOutput<'_>,
         generation: &AtomicU64,
         expected: u64,
         policy: &crate::settings::ProviderPreferences,
     ) -> Result<Reading, ReadError> {
         if generation.load(Ordering::Acquire) != expected {
-            return Err(ReadError::new(Failure::Cancelled, "设备会话已变更"));
+            return Err(ReadError::from_status(Failure::Cancelled, "Status051"));
         }
         link.components.clear();
         link.observation = None;
         link.subscribed = false;
         let result = if let Some(usb) = &self.usb {
-            self.read_usb(usb, connection, policy)
+            self.read_usb(usb, &mut *output.connection, policy)
         } else {
-            self.read_bluetooth(link, source, connection, generation, expected, policy)
+            self.read_bluetooth(link, &mut output, generation, expected, policy)
         };
-        self.finish_query(result, source, connection, policy, |hid| {
+        self.finish_query(result, &mut output, policy, |hid| {
             hid.query(generation, expected)
         })
     }
@@ -241,19 +240,19 @@ impl Peripheral {
     pub(super) fn finish_query(
         &self,
         result: Result<Reading, ReadError>,
-        source: &mut Source,
-        connection: &mut Option<bool>,
+        output: &mut ReadOutput<'_>,
         policy: &crate::settings::ProviderPreferences,
         read_standard: impl FnOnce(&hid_standard::Device) -> Result<Reading, ReadError>,
     ) -> Result<Reading, ReadError> {
         if self.is_usb() && result.is_ok() {
-            *source = Source::Windows;
+            *output.source = Source::Windows;
+            *output.evidence_scope = EvidenceScope::OsProfile;
         }
-        if !(self.is_usb() && *connection == Some(false))
+        if !(self.is_usb() && *output.connection == Some(false))
             && policy.source(Source::HidStandard)
             && let Some(hid) = &self.standard_hid
         {
-            return standard_hid_fallback(result, source, connection, || read_standard(hid));
+            return standard_hid_fallback(result, output, || read_standard(hid));
         }
         result
     }
@@ -261,8 +260,7 @@ impl Peripheral {
     fn read_bluetooth(
         &self,
         link: &mut Link,
-        source: &mut Source,
-        connection: &mut Option<bool>,
+        output: &mut ReadOutput<'_>,
         generation: &AtomicU64,
         expected: u64,
         policy: &crate::settings::ProviderPreferences,
@@ -302,7 +300,7 @@ impl Peripheral {
             link.sennheiser_identity = None;
             link.sennheiser_retry = None;
         }
-        *connection = bluetooth_connection_status(
+        *output.connection = bluetooth_connection_status(
             [self.classic.is_some(), self.low_energy.is_some()],
             connected,
         );
@@ -318,7 +316,7 @@ impl Peripheral {
         let mut container_queried = false;
         read_connected(connected, |le| {
             if generation.load(Ordering::Acquire) != expected {
-                return Err(ReadError::new(Failure::Cancelled, "设备会话已变更"));
+                return Err(ReadError::from_status(Failure::Cancelled, "Status051"));
             }
             let mut protocol_error = None;
             if !le
@@ -329,7 +327,8 @@ impl Peripheral {
                     .is_none_or(|until| Instant::now() >= until)
                 && let Some(endpoint) = &self.classic
             {
-                *source = Source::Sennheiser;
+                *output.source = Source::Sennheiser;
+                *output.evidence_scope = EvidenceScope::OsProfile;
                 match sennheiser::read(
                     endpoint.address,
                     generation,
@@ -372,7 +371,8 @@ impl Peripheral {
                     expected,
                 ) {
                     Ok(frame) => {
-                        *source = Source::BluetoothGatt;
+                        *output.source = Source::BluetoothGatt;
+                        *output.evidence_scope = EvidenceScope::OsProfile;
                         link.components = frame.components;
                         link.observation = Some((frame.at, frame.clock));
                         link.subscribed = frame.subscribed;
@@ -387,10 +387,10 @@ impl Peripheral {
             }
             let Some(percent) = cached else {
                 return Err(protocol_error
-                    .map(ReadError::from)
-                    .unwrap_or_else(|| "已连接 · Windows 未提供可读取的电量".into()));
+                    .unwrap_or_else(|| ReadError::from_status(Failure::ReadFailed, "Status033")));
             };
-            *source = Source::Windows;
+            *output.source = Source::Windows;
+            *output.evidence_scope = EvidenceScope::OsProfile;
             if let Some(meta) = metadata.as_ref().filter(|m| m.percent.is_some()) {
                 link.observation = Some((meta.at, meta.clock));
             }
@@ -421,17 +421,17 @@ impl Peripheral {
 // transport's connection status. HID can independently answer when BT cannot.
 pub(super) fn standard_hid_fallback(
     result: Result<Reading, ReadError>,
-    source: &mut Source,
-    connection: &mut Option<bool>,
+    output: &mut ReadOutput<'_>,
     read: impl FnOnce() -> Result<Reading, ReadError>,
 ) -> Result<Reading, ReadError> {
-    if result.is_ok() && *source != Source::Windows {
+    if result.is_ok() && *output.source != Source::Windows {
         return result;
     }
     match read() {
         Ok(reading) => {
-            *source = Source::HidStandard;
-            *connection = Some(reading.connected);
+            *output.source = Source::HidStandard;
+            *output.evidence_scope = EvidenceScope::Endpoint;
+            *output.connection = Some(reading.connected);
             Ok(reading)
         }
         Err(error) => result.or(Err(error)),

@@ -17,7 +17,7 @@ impl Drop for Metadata {
     }
 }
 impl Metadata {
-    pub(super) fn open(path: &[u16]) -> Result<Self, String> {
+    pub(super) fn open(path: &[u16]) -> Result<Self, ReadError> {
         // SAFETY: path is NUL-terminated, every buffer is a local, and failures close the raw handle before returning.
         unsafe {
             let handle = CreateFileW(
@@ -31,19 +31,29 @@ impl Metadata {
             );
             if handle == INVALID_HANDLE_VALUE {
                 return Err(match GetLastError() {
-                    ERROR_ACCESS_DENIED => "access_denied: HID 集合元数据访问被拒绝",
-                    ERROR_SHARING_VIOLATION => "busy: HID 集合被独占",
-                    ERROR_FILE_NOT_FOUND | ERROR_DEVICE_NOT_CONNECTED => {
-                        "disconnected: HID 集合已断开"
+                    ERROR_ACCESS_DENIED => ReadError::from_status(
+                        Failure::AccessDenied,
+                        "StatusHidFeatureAccessDenied",
+                    ),
+                    ERROR_SHARING_VIOLATION => {
+                        ReadError::from_status(Failure::Busy, "StatusHidFeatureBusy")
                     }
-                    _ => "unsupported: HID 集合元数据无法访问",
-                }
-                .into());
+                    ERROR_FILE_NOT_FOUND | ERROR_DEVICE_NOT_CONNECTED => ReadError::from_status(
+                        Failure::Disconnected,
+                        "StatusHidFeatureDisconnected",
+                    ),
+                    _ => {
+                        ReadError::from_status(Failure::Unsupported, "StatusHidFeatureUnavailable")
+                    }
+                });
             }
             let mut preparsed = 0;
             if !HidD_GetPreparsedData(handle, &mut preparsed) {
                 CloseHandle(handle);
-                return Err("unsupported: HID 描述符不可用".into());
+                return Err(ReadError::from_status(
+                    Failure::Unsupported,
+                    "StatusHidFeatureUnavailable",
+                ));
             }
             let mut metadata = Self {
                 handle,
@@ -51,13 +61,16 @@ impl Metadata {
                 caps: zeroed(),
             };
             if HidP_GetCaps(preparsed, &mut metadata.caps) != HIDP_STATUS_SUCCESS {
-                return Err("unsupported: HID 集合能力无法解析".into());
+                return Err(ReadError::from_status(
+                    Failure::Unsupported,
+                    "StatusHidFeatureUnavailable",
+                ));
             }
             Ok(metadata)
         }
     }
 
-    pub(super) fn fields(&self) -> Result<Vec<Field>, String> {
+    pub(super) fn fields(&self) -> Result<Vec<Field>, ReadError> {
         let mut result = Vec::new();
         for (report_type, mut count, bytes) in [
             (
@@ -75,7 +88,10 @@ impl Metadata {
                 continue;
             }
             if count > MAX_CAPS {
-                return Err("unsupported: HID 描述符字段数量超过限制".into());
+                return Err(ReadError::from_status(
+                    Failure::Unsupported,
+                    "StatusHidFeatureUnavailable",
+                ));
             }
             let mut caps = vec![HIDP_VALUE_CAPS::default(); usize::from(count)];
             // SAFETY: caps is allocated for Number*ValueCaps entries and count was clamped to MAX_CAPS.
@@ -88,7 +104,10 @@ impl Metadata {
                 )
             };
             if status != HIDP_STATUS_SUCCESS || usize::from(count) > caps.len() {
-                return Err("unsupported: HID 电量字段描述符不可用".into());
+                return Err(ReadError::from_status(
+                    Failure::Unsupported,
+                    "StatusHidFeatureUnavailable",
+                ));
             }
             for cap in &caps[..usize::from(count)] {
                 if let Some(field) = Field::from_cap(cap, report_type, bytes)
@@ -97,7 +116,10 @@ impl Metadata {
                     result.push(field);
                 }
                 if result.len() > MAX_FIELDS {
-                    return Err("unsupported: HID 电池字段数量超过限制".into());
+                    return Err(ReadError::from_status(
+                        Failure::Unsupported,
+                        "StatusHidFeatureUnavailable",
+                    ));
                 }
             }
         }
@@ -107,7 +129,7 @@ impl Metadata {
 
 /// Inspect one descriptor without querying battery reports. Discovery and the
 /// compatibility inventory share exactly the same field qualification.
-pub(crate) fn inspect(native: &device::Device) -> Result<Option<Device>, String> {
+pub(crate) fn inspect(native: &device::Device) -> Result<Option<Device>, ReadError> {
     let metadata = Metadata::open(&native.path)?;
     let fields = metadata.fields()?;
     if fields.is_empty() {
@@ -116,7 +138,7 @@ pub(crate) fn inspect(native: &device::Device) -> Result<Option<Device>, String>
     Ok(Some(Device {
         id: battery::key("hid-standard", &String::from_utf16_lossy(&native.path)),
         name: if native.product.is_empty() {
-            "HID 电池设备".into()
+            crate::i18n::text("StandardHid")
         } else {
             native.product.clone()
         },

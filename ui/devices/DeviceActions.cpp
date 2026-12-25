@@ -2,6 +2,7 @@
 #include "Diagnostics.h"
 #include "HostProtocol.h"
 #include "MainWindow.xaml.h"
+#include "SettingsCatalog.h"
 #include <cstdio>
 #include <iterator>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
@@ -52,11 +53,13 @@ void MainWindow::RefreshDevice(hstring const &id)
     if (preview || !ParentAlive())
         return;
     auto bytes = to_string(id);
-    COPYDATASTRUCT data{HostProtocol::RefreshDevice, static_cast<DWORD>(bytes.size()),
-                        bytes.data()};
-    DWORD_PTR result = 0;
-    SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
-                        reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 200, &result);
+    HostProtocol::Send(host, hwnd, HostProtocol::RefreshDevice, bytes, 200);
+}
+std::optional<DWORD_PTR> MainWindow::SendOperation(JsonObject const &operation, ULONG_PTR tag,
+                                                   UINT timeoutMs)
+{
+    const auto bytes = to_string(operation.Stringify());
+    return HostProtocol::Send(host, hwnd, tag, bytes, timeoutMs);
 }
 void MainWindow::ShowPage(bool settings)
 {
@@ -100,13 +103,8 @@ void MainWindow::SetDeviceReminder(hstring const &id, int threshold)
     operation.Insert(L"id", JsonValue::CreateStringValue(id));
     operation.Insert(L"threshold", threshold < 0 ? JsonValue::CreateNullValue()
                                                  : JsonValue::CreateNumberValue(threshold));
-    auto bytes = to_string(operation.Stringify());
-    COPYDATASTRUCT data{HostProtocol::DeviceReminder, static_cast<DWORD>(bytes.size()),
-                        bytes.data()};
-    DWORD_PTR result = 0;
     // Permit synchronous state replies while the host saves and acknowledges this change.
-    SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
-                        reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 1500, &result);
+    SendOperation(operation, HostProtocol::DeviceReminder, 1500);
 }
 MenuFlyoutSubItem MainWindow::CreateReminderMenu(hstring const &id)
 {
@@ -117,8 +115,7 @@ MenuFlyoutSubItem MainWindow::CreateReminderMenu(hstring const &id)
     FontIcon icon;
     icon.Glyph(L"\uE7F4");
     menu.Icon(icon);
-    for (const int threshold : {-1, 0, 10, 20, 30})
-    {
+    const auto addThreshold = [&](int threshold) {
         RadioMenuFlyoutItem choice;
         choice.GroupName(L"DeviceReminder-" + id);
         choice.Tag(box_value(threshold));
@@ -131,7 +128,10 @@ MenuFlyoutSubItem MainWindow::CreateReminderMenu(hstring const &id)
                 self->SetDeviceReminder(id, threshold);
         });
         menu.Items().Append(choice);
-    }
+    };
+    addThreshold(-1);
+    for (const auto threshold : SettingsCatalog::AlertThresholds)
+        addThreshold(static_cast<int>(threshold));
     MenuFlyoutItem note;
     note.Name(L"DeviceReminderNote");
     note.IsEnabled(false);
@@ -191,22 +191,30 @@ void MainWindow::SetDeviceType(hstring const &id, hstring const &token, hstring 
     operation.Insert(L"id", JsonValue::CreateStringValue(id));
     operation.Insert(L"token", JsonValue::CreateStringValue(token));
     operation.Insert(L"choice", JsonValue::CreateStringValue(kind));
-    auto bytes = to_string(operation.Stringify());
-    COPYDATASTRUCT data{HostProtocol::DeviceKind, static_cast<DWORD>(bytes.size()), bytes.data()};
-    DWORD_PTR result = 0;
     // Permit the host to send the authoritative state while handling this request.
-    const auto sent =
-        SendMessageTimeoutW(host, WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
-                            reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 1500, &result);
-    ShowDeviceTypeResult(sent ? std::optional{result} : std::nullopt);
+    ShowDeviceTypeResult(SendOperation(operation, HostProtocol::DeviceKind, 1500));
 }
 
 void MainWindow::ShowDeviceTypeResult(std::optional<DWORD_PTR> result)
 {
-    auto feedback = DeviceTypeFeedback();
+    InfoBar feedback{nullptr};
+    if (lightweight)
+    {
+        if (trayFlyoutContent)
+            feedback = trayFlyoutContent.FindName(L"CompactFeedback").try_as<InfoBar>();
+    }
+    else
+        feedback = DeviceTypeFeedback();
+    if (!feedback)
+        return;
     if (result == 1)
     {
         feedback.IsOpen(false);
+        if (lightweight)
+        {
+            feedback.Visibility(Visibility::Collapsed);
+            PlaceTrayFlyout();
+        }
         return;
     }
     auto severity = InfoBarSeverity::Warning;
@@ -228,7 +236,11 @@ void MainWindow::ShowDeviceTypeResult(std::optional<DWORD_PTR> result)
     feedback.Tag(box_value(hstring{message}));
     feedback.Severity(severity);
     feedback.Message(label);
+    if (lightweight)
+        feedback.Visibility(Visibility::Visible);
     feedback.IsOpen(true);
+    if (lightweight)
+        PlaceTrayFlyout();
 }
 
 MenuFlyoutSubItem MainWindow::CreateDeviceTypeMenu(hstring const &id, Button const &more)

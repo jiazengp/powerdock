@@ -4,6 +4,7 @@
 #include "HostProtocol.h"
 #include "MainWindow.xaml.h"
 #include "RowSync.h"
+#include "SettingsCatalog.h"
 #include <cstdio>
 #include <cstring>
 #include <winrt/Microsoft.UI.Xaml.Automation.Peers.h>
@@ -41,8 +42,8 @@ void MainWindow::SetCardTransitions(FrameworkElement const &card, bool entering)
 
 bool MainWindow::ReceiveStatePacket(ULONG_PTR tag, std::string_view bytes)
 {
-    constexpr size_t packetBytes = 32768;
-    constexpr size_t snapshotBytes = 8 * packetBytes;
+    constexpr size_t packetBytes = HostProtocol::SnapshotPacketBytes;
+    constexpr size_t snapshotBytes = HostProtocol::SnapshotBytes;
     if (tag == HostProtocol::TrayAnchor)
     {
         // The same-machine host sends the four little-endian LONGs of a Win32 RECT.
@@ -96,6 +97,22 @@ void MainWindow::ReceiveState(std::string_view bytes)
     auto data = JsonObject::Parse(to_hstring(bytes));
     if (data.GetNamedNumber(L"version", 0) != 1)
         return;
+    if (lightweight)
+    {
+        latestState = data;
+        compactExpanded = data.GetNamedBoolean(L"compact_expanded", compactExpanded);
+        const auto incomingLocale = data.GetNamedString(L"locale", locale);
+        if (locale != incomingLocale)
+        {
+            locale = incomingLocale;
+            resourceContext = resourceManager.CreateResourceContext();
+            resourceContext.QualifierValues().Insert(L"Language", locale);
+        }
+        if (!preview)
+            ApplyContentTheme(data.GetNamedString(L"theme", SettingsCatalog::DefaultTheme));
+        RefreshTrayFlyout();
+        return;
+    }
     updating = true;
     struct UpdateScope
     {
@@ -135,8 +152,7 @@ void MainWindow::ReceiveState(std::string_view bytes)
             ++availableCount;
         visibleDevices.push_back(device);
     }
-    auto cardTemplate =
-        Root().Resources().Lookup(box_value(L"DeviceCardTemplate")).as<DataTemplate>();
+    auto cardTemplate = Resource(L"DeviceCardTemplate").as<DataTemplate>();
     for (const auto &item : DeviceRows().Children())
         SetCardTransitions(item.as<FrameworkElement>(), false);
     SyncRows(
@@ -181,7 +197,8 @@ void MainWindow::ReceiveState(std::string_view bytes)
                                     (demo || data.GetNamedBoolean(L"detail_visible", false))
                                 ? Visibility::Visible
                                 : Visibility::Collapsed);
-    const int threshold = static_cast<int>(data.GetNamedNumber(L"threshold", 20));
+    const int threshold =
+        static_cast<int>(data.GetNamedNumber(L"threshold", SettingsCatalog::DefaultThreshold));
     const auto sortBy = data.GetNamedString(L"sort_by", L"battery");
     const bool descending = data.GetNamedString(L"sort_order", L"asc") == L"desc";
     SortBattery().IsChecked(sortBy == L"battery");
@@ -197,12 +214,13 @@ void MainWindow::ReceiveState(std::string_view bytes)
                               L" · " + Text(descending ? L"Desc" : L"Asc");
     ToolTipService::SetToolTip(SortButton(), box_value(sortLabel));
     Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(SortButton(), sortLabel);
-    ThresholdChoice().SelectedIndex(threshold == 10   ? 1
-                                    : threshold == 20 ? 2
-                                    : threshold == 30 ? 3
-                                                      : 0);
-    const int interval = static_cast<int>(data.GetNamedNumber(L"interval_secs", 60));
-    IntervalChoice().SelectedIndex(interval == 30 ? 0 : interval == 120 ? 2 : 1);
+    ThresholdChoice().SelectedIndex(static_cast<int>(SettingsCatalog::IndexOr(
+        SettingsCatalog::AlertThresholds, static_cast<unsigned long>(threshold),
+        SettingsCatalog::DefaultThreshold)));
+    const auto interval = static_cast<unsigned long>(
+        data.GetNamedNumber(L"interval_secs", SettingsCatalog::DefaultInterval));
+    IntervalChoice().SelectedIndex(static_cast<int>(SettingsCatalog::IndexOr(
+        SettingsCatalog::PollIntervals, interval, SettingsCatalog::DefaultInterval)));
     StartupSwitch().IsOn(data.GetNamedBoolean(L"startup", false));
     ToolTipService::SetToolTip(RefreshButton(), box_value(Text(busy ? L"Refreshing" : L"Refresh")));
     RefreshButton().IsEnabled(!busy && !preview);
@@ -213,7 +231,7 @@ void MainWindow::ReceiveState(std::string_view bytes)
 
 void MainWindow::UpdateDeviceCard(FrameworkElement const &card, JsonObject const &device)
 {
-    const bool available = device.GetNamedBoolean(L"available", false);
+    const bool available = DeviceHasFreshReading(device);
     UpdateDeviceActions(card.FindName(L"CardMore").as<Button>(), device);
     card.FindName(L"CardGlyph")
         .as<FontIcon>()
@@ -234,7 +252,7 @@ void MainWindow::UpdateDeviceCard(FrameworkElement const &card, JsonObject const
     if (const auto styleKey = BatteryToneStyleKey(device); !*styleKey)
         bar.ClearValue(FrameworkElement::StyleProperty()); // Keep the existing system accent blue.
     else
-        bar.Style(Root().Resources().Lookup(box_value(hstring{styleKey})).as<Style>());
+        bar.Style(Resource(hstring{styleKey}).as<Style>());
     bar.Opacity(1.0);
     card.FindName(L"CardUnknownTrack")
         .as<UIElement>()
@@ -242,10 +260,8 @@ void MainWindow::UpdateDeviceCard(FrameworkElement const &card, JsonObject const
     Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(
         bar, Format(L"DeviceBattery", {{L"name", name.Text()}}));
     auto source = device.GetNamedString(L"source", L"");
-    const auto cached = device.GetNamedBoolean(L"source_cache", false);
-    const auto powerValue = device.GetNamedValue(L"power", JsonValue::CreateNullValue());
-    const auto power =
-        powerValue.ValueType() == JsonValueType::String ? powerValue.GetString() : hstring{};
+    const auto cached = DeviceIsCached(device);
+    const auto power = DevicePower(device);
     hstring state;
     bool showState = true;
     if (cached)

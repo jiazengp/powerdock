@@ -170,7 +170,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     return 0;
                 }
                 let data = &*(lparam as *const COPYDATASTRUCT);
-                if data.dwData == ignored_devices::SET_IGNORED_TAG
+                if data.dwData == IGNORE_DEVICE
                     && data.cbData > 0
                     && data.cbData <= 256
                     && !data.lpData.is_null()
@@ -196,7 +196,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     app.publish_state();
                     return result;
                 }
-                if data.dwData == device_types::SET_DEVICE_KIND_TAG
+                if data.dwData == DEVICE_KIND
                     && data.cbData > 0
                     && data.cbData <= 256
                     && !data.lpData.is_null()
@@ -223,21 +223,23 @@ pub(super) unsafe extern "system" fn wndproc(
                     app.publish_state();
                     return result;
                 }
-                if data.dwData == 4
+                if data.dwData == PREFERENCE_PATCH
                     && data.cbData > 0
                     && data.cbData <= 512
                     && !data.lpData.is_null()
                 {
                     let bytes =
                         std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize);
-                    if let Ok(operation @ agent::Operation::GeneralSet { .. }) =
-                        serde_json::from_slice::<agent::Operation>(bytes)
+                    if let Ok(
+                        operation @ (agent::Operation::GeneralSet { .. }
+                        | agent::Operation::SettingsSet { .. }),
+                    ) = serde_json::from_slice::<agent::Operation>(bytes)
                     {
                         return isize::from(app.agent_command(operation)["ok"] == true);
                     }
                     return 0;
                 }
-                if data.dwData == 3
+                if data.dwData == DEVICE_REMINDER
                     && data.cbData > 0
                     && data.cbData <= 256
                     && !data.lpData.is_null()
@@ -249,7 +251,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     {
                         let response = app.agent_command(operation);
                         if response["ok"] != true {
-                            app.notice_error = Some("无法保存设备提醒，请重试。".into());
+                            app.notice_error = Some(i18n::text("Status049"));
                             app.publish_state();
                             return 0;
                         }
@@ -257,7 +259,10 @@ pub(super) unsafe extern "system" fn wndproc(
                     }
                     return 0;
                 }
-                if data.dwData != 2 || data.cbData == 0 || data.cbData > 64 || data.lpData.is_null()
+                if data.dwData != REFRESH_DEVICE
+                    || data.cbData == 0
+                    || data.cbData > 64
+                    || data.lpData.is_null()
                 {
                     return 0;
                 }
@@ -285,7 +290,7 @@ pub(super) unsafe extern "system" fn wndproc(
             }
             WM_RESCAN => {
                 app.last = None;
-                app.error = Some("设备连接已变更，正在重新查询".into());
+                app.error = Some(i18n::text("Status035"));
                 let _ = app.update_tray(false);
                 app.publish_state();
                 app.refresh(true);
@@ -329,7 +334,7 @@ pub(super) unsafe extern "system" fn wndproc(
             WM_POWERBROADCAST => {
                 if wparam == 0x12 || wparam == 7 {
                     app.generation.fetch_add(1, Ordering::AcqRel);
-                    app.error = Some("系统已恢复，正在重新查询".into());
+                    app.error = Some(i18n::text("Status034"));
                     let _ = app.update_tray(false);
                     app.publish_state();
                     app.refresh(true);

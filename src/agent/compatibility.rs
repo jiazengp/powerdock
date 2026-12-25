@@ -1,11 +1,11 @@
 //! Read-only HID eligibility, using the production fingerprints and descriptors.
 use crate::{
     adapters::{
+        SourcePolicy,
         device::{self, Device},
-        hid_standard, hidpp, local_hid,
-        mchose::profiles::{self as mchose, MouseProtocol},
-        steelseries, vendor_status,
+        hid_standard, hidpp, local_hid, mchose, steelseries, vendor_status,
     },
+    battery::{Failure, ReadError},
     settings::{Profile, ProviderPreferences, Reader},
 };
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ fn assessment(
 fn inventory_with(
     devices: &[Device],
     (reply, code): (Value, i32),
-    mut descriptor: impl FnMut(&Device) -> Result<Option<bool>, String>,
+    mut descriptor: impl FnMut(&Device) -> Result<Option<bool>, ReadError>,
 ) -> Value {
     // Never load/migrate settings here. Only a same-executable host can provide
     // the effective policy; an absent/stale host must not become default policy.
@@ -101,55 +101,24 @@ fn interface(
     hidpp: &hidpp::Inventory,
     steelseries: &[Device],
     vendor_status: &[vendor_status::Endpoint],
-    descriptor: Result<Option<bool>, String>,
+    descriptor: Result<Option<bool>, ReadError>,
 ) -> Value {
     let mut assessments = Vec::new();
     let mut compiled_profile = None;
-    if let Some(protocol) = mchose::mouse_protocol(d) {
-        let profile = match protocol {
-            MouseProtocol::A7 { .. } => Profile::MchoseA7,
-            MouseProtocol::Yjx { .. } => Profile::MchoseYjxExperimental,
-        };
-        compiled_profile = Some(if matches!(protocol, MouseProtocol::A7 { .. }) {
-            "mchose_mouse"
-        } else {
-            "mchose_yjx_experimental"
-        });
-        assessments.push(assessment(
-            if protocol.wired() {
-                Reader::MchoseUsbHid
-            } else {
-                Reader::MchoseHid
-            },
-            &[profile],
-            policy,
-            None,
-        ));
+    let assess = |adapter: SourcePolicy, qualification| {
+        assessment(adapter.reader, adapter.affected_by, policy, qualification)
+    };
+    if let Some(adapter) = mchose::mouse_assessment(d) {
+        compiled_profile = Some(adapter.compiled_profile);
+        assessments.push(assess(adapter, None));
     }
-    if mchose::mchose_keyboard(d) {
-        let profiles = if mchose::sinowealth_keyboard(d) {
-            compiled_profile = Some("mchose_sinowealth_experimental");
-            vec![
-                Profile::MchoseKeyboard,
-                Profile::MchoseSinowealthExperimental,
-            ]
-        } else {
-            compiled_profile = Some(if mchose::g75_v2_wired(d) {
-                "mchose_keyboard_usb"
-            } else {
-                "mchose_keyboard"
-            });
-            vec![Profile::MchoseKeyboard]
-        };
-        assessments.push(assessment(
-            Reader::MchoseKeyboardHid,
-            &profiles,
-            policy,
-            None,
-        ));
+    if let Some(adapter) = mchose::keyboard_assessment(d) {
+        compiled_profile = Some(adapter.compiled_profile);
+        assessments.push(assess(adapter, None));
     }
     if hidpp::eligible_collection(d) {
-        compiled_profile = Some("logitech_hidpp_experimental");
+        let adapter = hidpp::SOURCE_POLICY;
+        compiled_profile = Some(adapter.compiled_profile);
         let path = [device::interface_path(&d.path)];
         let receiver = hidpp.receivers.iter().find(|r| r.matches_interface(&path));
         let block = if receiver.is_some() {
@@ -163,41 +132,28 @@ fn interface(
         } else {
             None
         };
-        let mut assessment = assessment(
-            Reader::LogitechHidpp,
-            &[Profile::LogitechHidppExperimental],
-            policy,
-            block,
-        );
+        let mut entry = assess(adapter, block);
         if receiver.is_some_and(hidpp::Receiver::unifying_inventory_candidate) {
-            assessment["receiver_inventory_candidate"] = json!("unifying_c52b");
+            entry["receiver_inventory_candidate"] = json!("unifying_c52b");
         }
-        assessments.push(assessment);
+        assessments.push(entry);
     }
     if steelseries::profile(d).is_some() {
-        compiled_profile = Some("steelseries_direct_experimental");
+        let adapter = steelseries::SOURCE_POLICY;
+        compiled_profile = Some(adapter.compiled_profile);
         let block = (!steelseries.contains(d)).then_some("ambiguous_collections");
-        assessments.push(assessment(
-            Reader::SteelseriesHid,
-            &[Profile::SteelseriesDirectExperimental],
-            policy,
-            block,
-        ));
+        assessments.push(assess(adapter, block));
     }
     if let Some(protocol) = vendor_status::protocol(d) {
-        compiled_profile = Some("vendor_hid_status");
+        let adapter = vendor_status::assessment(protocol);
+        compiled_profile = Some(adapter.compiled_profile);
         let block = if vendor_status::receiver_container(d).is_none() {
             Some("receiver_container_unverified")
         } else {
             (!vendor_status.iter().any(|endpoint| &endpoint.metadata == d))
                 .then_some("ambiguous_collections")
         };
-        assessments.push(assessment(
-            Reader::VendorHidStatus,
-            &[Profile::for_vendor_status(protocol)],
-            policy,
-            block,
-        ));
+        assessments.push(assess(adapter, block));
     }
     let qualification = if compiled_profile.is_some() {
         "known_protocol_fingerprint"
@@ -216,8 +172,8 @@ fn interface(
         }
         // Do not emit native error strings: future errors may contain paths.
         Err(error) => {
-            json!({"reader":"hid_standard","stage":"descriptor","reason":match error.split(':').next().unwrap_or("") {
-                "access_denied"=>"access_denied", "busy"=>"busy", "disconnected"=>"disconnected", _=>"descriptor_unavailable"
+            json!({"reader":"hid_standard","stage":"descriptor","reason":match error.code() {
+                Failure::AccessDenied=>"access_denied", Failure::Busy=>"busy", Failure::Disconnected=>"disconnected", _=>"descriptor_unavailable"
             },"configured_enabled":null})
         }
     };
@@ -238,10 +194,7 @@ fn interface(
             "reader_enabled":policy.is_some_and(|p| p.reader(Reader::LocalHid)),
             "compiled_profile_precedence":local_hid::compiled(d),"hardware_verification":"not_checked"});
     }
-    if let Some(fingerprint) = mchose::protocol_fingerprint(d)
-        .or_else(|| steelseries::protocol_fingerprint(d))
-        .or_else(|| vendor_status::protocol_fingerprint(d))
-    {
+    if let Some(fingerprint) = crate::adapters::protocol_fingerprint(d) {
         report["protocol_fingerprint"] = json!(fingerprint);
     }
     if compiled_profile.is_none() {

@@ -137,10 +137,7 @@ impl App {
                     | if !prefs.sound { NIIF_NOSOUND } else { 0 };
                 let success = Shell_NotifyIconW(NIM_MODIFY, &data) != 0;
                 if !success {
-                    self.notice_error = Some(
-                        "Windows 通知发送失败。请检查 Windows 中 PowerDock 的通知设置，然后重试。"
-                            .into(),
-                    );
+                    self.notice_error = Some(i18n::text("Status046"));
                 }
                 success || accepted
             },

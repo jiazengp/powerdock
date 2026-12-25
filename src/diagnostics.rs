@@ -22,6 +22,7 @@ use tracing_appender::{
 };
 
 const MAX_FILE: u64 = 1024 * 1024;
+const MAX_RECENT_FILE: u64 = 64 * 1024;
 const MAX_BUNDLE: usize = 8 * 1024 * 1024;
 const MAX_RECENT_LOG: usize = 6;
 const MAX_RECENT_DETAILS: usize = 240;
@@ -250,12 +251,12 @@ fn recent_at(directory: &Path, preview: bool) -> Value {
         return json!([]);
     };
     let length = file.metadata().map_or(0, |metadata| metadata.len());
-    let skip = length.saturating_sub(MAX_FILE);
+    let skip = length.saturating_sub(MAX_RECENT_FILE);
     if skip > 0 && file.seek(SeekFrom::Start(skip)).is_err() {
         return json!([]);
     }
     let mut bytes = Vec::new();
-    if file.take(MAX_FILE).read_to_end(&mut bytes).is_err() {
+    if file.take(MAX_RECENT_FILE).read_to_end(&mut bytes).is_err() {
         return json!([]);
     }
     if skip > 0 {

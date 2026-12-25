@@ -13,7 +13,7 @@ use windows::{
     core::{HSTRING, Interface, PCWSTR},
 };
 
-const APP_ID: &str = "PowerDock.Native";
+use crate::constants::{APP_ID, UI_EXECUTABLE};
 pub const TEST_ICON: icon::DeviceIcon = icon::DeviceIcon {
     kind: Kind::Mouse,
     fill: Some(15),
@@ -300,7 +300,7 @@ impl OverlayQueue {
                     .map_err(|e| e.to_string())?
                     .parent()
                     .ok_or("Missing application directory")?
-                    .join("ui/PowerDockUI.exe");
+                    .join(UI_EXECUTABLE);
                 if !exe.is_file() {
                     return Err("Missing native notification renderer".into());
                 }
@@ -500,6 +500,7 @@ mod queue_tests {
             id: "mouse".into(),
             name: "Mouse".into(),
             source: Source::Mchose,
+            evidence_scope: crate::battery::EvidenceScope::Device,
             kind: Kind::Mouse,
             connection: Some(true),
             observed_at: 100,

@@ -120,8 +120,8 @@ pub(crate) fn valid_profiles(profiles: &[LocalProfile]) -> bool {
 }
 
 pub(crate) fn compiled(d: &device::Device) -> bool {
-    mchose::profiles::mouse_protocol(d).is_some()
-        || mchose::profiles::mchose_keyboard(d)
+    mchose::mouse_capabilities(d).is_some()
+        || mchose::keyboard_capabilities(d).is_some()
         || steelseries::profile(d).is_some()
         || vendor_status::protocol(d).is_some()
 }
@@ -231,9 +231,9 @@ impl Endpoint {
             || !self.profile.matches(&self.metadata)
             || compiled(&self.metadata)
         {
-            return Err(ReadError::new(
+            return Err(ReadError::from_status(
                 Failure::Unsupported,
-                "Local HID binding no longer qualifies",
+                "StatusLocalHidBindingChanged",
             ));
         }
         Ok(())

@@ -6,7 +6,7 @@
 //! every native read, resolves the receiver to its JSON path, and checks both
 //! the path and the value type against what the host emits.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::Value;
 
@@ -315,9 +315,9 @@ fn ui_sources() -> Vec<std::path::PathBuf> {
 }
 
 #[test]
-fn frontend_contract_includes_nested_sources_and_shared_headers() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+fn frontend_json_reads_match_the_host_paths_and_types() {
     let sources = ui_sources();
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
     for relative in [
         "core/DeviceState.h",
         "devices/DeviceIgnore.cpp",
@@ -329,15 +329,6 @@ fn frontend_contract_includes_nested_sources_and_shared_headers() {
             "missing {relative}"
         );
     }
-    assert!(
-        sources
-            .iter()
-            .all(|source| !source.starts_with(directory.join("smoke")))
-    );
-}
-
-#[test]
-fn frontend_json_reads_match_the_host_paths_and_types() {
     let app = super::app();
     let mut snapshot = app.state_snapshot(true);
     snapshot["recent_logs"] = crate::diagnostics::tests_support::recent_contract_records();
@@ -348,7 +339,7 @@ fn frontend_json_reads_match_the_host_paths_and_types() {
     let patterns = ReadPatterns::new();
 
     let mut failures = Vec::new();
-    for source in ui_sources() {
+    for source in sources {
         let name = source
             .file_name()
             .and_then(|name| name.to_str())
@@ -447,4 +438,245 @@ fn frontend_json_reads_match_the_host_paths_and_types() {
         "the WinUI frontend reads paths the host does not emit:\n{}",
         failures.join("\n")
     );
+}
+
+fn native_text(relative: &str) -> String {
+    std::fs::read_to_string(format!("{}/ui/{relative}", env!("CARGO_MANIFEST_DIR")))
+        .unwrap_or_else(|error| panic!("{relative}: {error}"))
+}
+
+fn cpp_values(source: &str, name: &str) -> Vec<String> {
+    let (_, tail) = source
+        .split_once(&format!("{name}{{"))
+        .unwrap_or_else(|| panic!("missing C++ declaration {name}"));
+    let (body, _) = tail
+        .split_once('}')
+        .unwrap_or_else(|| panic!("unclosed C++ declaration {name}"));
+    body.split(',')
+        .map(|value| {
+            value
+                .trim()
+                .trim_start_matches('L')
+                .trim_matches('"')
+                .to_owned()
+        })
+        .collect()
+}
+
+macro_rules! assert_cpp_consts {
+    ($source:expr, $prefix:literal, $($name:ident = $value:expr),+ $(,)?) => {
+        $(
+            assert!(
+                $source.contains(&format!(
+                    concat!("constexpr ", $prefix, "{} = {};"),
+                    stringify!($name),
+                    $value
+                )),
+                "native constant drift at {}",
+                stringify!($name)
+            );
+        )+
+    };
+}
+
+fn numbers<T: std::fmt::Display>(values: &[T]) -> Vec<String> {
+    values.iter().map(ToString::to_string).collect()
+}
+
+fn enum_values<T>() -> Vec<String>
+where
+    T: clap::ValueEnum + serde::Serialize,
+{
+    T::value_variants()
+        .iter()
+        .map(|value| {
+            serde_json::to_value(value)
+                .expect("enum serializes")
+                .as_str()
+                .expect("enum serializes as a string")
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn native_protocol_constants_stay_aligned_with_rust() {
+    use crate::ui::protocol as p;
+
+    let cpp = native_text("core/HostProtocol.h");
+    assert_cpp_consts!(
+        &cpp,
+        "ULONG_PTR ",
+        StateSingle = p::STATE_SINGLE,
+        RefreshDevice = p::REFRESH_DEVICE,
+        DeviceReminder = p::DEVICE_REMINDER,
+        PreferencePatch = p::PREFERENCE_PATCH,
+        StateStart = p::STATE_START,
+        StateMore = p::STATE_MORE,
+        StateEnd = p::STATE_END,
+        DeviceKind = p::DEVICE_KIND,
+        TrayAnchor = p::TRAY_ANCHOR,
+        IgnoreDevice = p::IGNORE_DEVICE,
+    );
+    for (name, tag) in [
+        ("UiRegisterMessage", p::WM_UI_REGISTER),
+        ("UiClosedMessage", p::WM_UI_CLOSED),
+        ("UiPageMessage", p::WM_UI_PAGE),
+    ] {
+        assert!(cpp.contains(&format!(
+            "constexpr UINT {name} = WM_APP + {};",
+            tag - 0x8000
+        )));
+    }
+    assert_cpp_consts!(
+        &cpp,
+        "WORD ",
+        CommandRefresh = p::REFRESH,
+        CommandExit = p::EXIT,
+        CommandTestNotice = p::TEST_NOTICE,
+        CommandDiagnosticsLogs = p::DIAGNOSTICS_LOGS,
+        CommandDiagnosticsExport = p::DIAGNOSTICS_EXPORT,
+        CommandUpdateCheck = p::UPDATE_CHECK,
+        CommandUpdateDownload = p::UPDATE_DOWNLOAD,
+        CommandUpdateApply = p::UPDATE_APPLY,
+    );
+    assert_cpp_consts!(
+        &cpp,
+        "std::size_t ",
+        SnapshotPacketBytes = crate::agent::MAX_BYTES,
+    );
+    assert!(cpp.contains("constexpr std::size_t SnapshotBytes = 8 * SnapshotPacketBytes;"));
+    assert_eq!(p::UI_SNAPSHOT_BYTES, 8 * crate::agent::MAX_BYTES);
+    assert!(native_text("App.xaml.cpp").contains(&format!(
+        "SetCurrentProcessExplicitAppUserModelID(L\"{}\");",
+        crate::constants::APP_ID
+    )));
+}
+
+fn xaml_combo_items(xaml: &str, name: &str) -> usize {
+    let start = xaml
+        .find(&format!("x:Name=\"{name}\""))
+        .unwrap_or_else(|| panic!("missing XAML control {name}"));
+    let open = xaml[..start]
+        .rfind("<ComboBox")
+        .unwrap_or_else(|| panic!("missing ComboBox for {name}"));
+    let block = &xaml[open..];
+    let block = &block[..block
+        .find("</ComboBox>")
+        .unwrap_or_else(|| panic!("unclosed ComboBox for {name}"))];
+    assert!(
+        !block.contains("SelectedIndex="),
+        "{name} must use the host snapshot"
+    );
+    block.matches("<ComboBoxItem").count()
+}
+
+#[test]
+fn settings_catalog_and_xaml_choices_match_rust_presets() {
+    use crate::{
+        i18n::Language,
+        settings::{
+            ALERT_THRESHOLDS, NotificationStyle, OVERLAY_DURATIONS, OverlayMonitor,
+            OverlayPosition, POLL_INTERVALS, Settings, Theme,
+        },
+    };
+
+    let source = native_text("core/SettingsCatalog.h");
+    let xaml = native_text("MainWindow.xaml");
+    let choices = [
+        (
+            "OverlayDurations",
+            "OverlayDurationChoice",
+            numbers(&OVERLAY_DURATIONS),
+        ),
+        (
+            "AlertThresholds",
+            "ThresholdChoice",
+            numbers(&ALERT_THRESHOLDS),
+        ),
+        ("PollIntervals", "IntervalChoice", numbers(&POLL_INTERVALS)),
+        (
+            "NotificationStyles",
+            "NotificationStyleChoice",
+            enum_values::<NotificationStyle>(),
+        ),
+        (
+            "OverlayPositions",
+            "OverlayPositionChoice",
+            enum_values::<OverlayPosition>(),
+        ),
+        (
+            "OverlayMonitors",
+            "OverlayMonitorChoice",
+            enum_values::<OverlayMonitor>(),
+        ),
+        ("Languages", "LanguageChoice", enum_values::<Language>()),
+        ("Themes", "ThemeChoice", enum_values::<Theme>()),
+    ];
+    for (catalog, control, values) in choices {
+        assert_eq!(cpp_values(&source, catalog), values, "{catalog}");
+        assert_eq!(xaml_combo_items(&xaml, control), values.len(), "{control}");
+    }
+
+    let defaults = Settings::default();
+    assert_cpp_consts!(
+        &source,
+        "unsigned long ",
+        DefaultDuration = defaults.notifications.duration_secs,
+        DefaultInterval = defaults.interval_secs,
+        DefaultThreshold = u64::from(defaults.threshold),
+        DefaultTransparency = u64::from(defaults.notifications.transparency_percent),
+    );
+    assert_cpp_consts!(
+        &source,
+        "bool ",
+        DefaultNotificationSound = defaults.notifications.sound,
+        DefaultNotificationAfterFullscreen = defaults.notifications.after_fullscreen,
+        DefaultShowBatteryPercentage = defaults.show_battery_percentage,
+        DefaultCompactEnabled = defaults.compact_enabled,
+        DefaultReduceMotion = defaults.reduce_motion,
+        DefaultUpdateAutoCheck = defaults.updates.auto_check,
+        DefaultUpdateAutoDownload = defaults.updates.auto_download,
+        DefaultUpdatePreview = defaults.updates.preview,
+        DefaultUpdateFollowSystemProxy = defaults.updates.follow_system_proxy,
+    );
+}
+
+#[test]
+fn update_state_and_snapshot_field_allowlists_are_explicit() {
+    let settings = native_text("settings/SettingsPages.cpp");
+    assert!(settings.contains("{L\"applying\", L\"UpdateApplying\"}"));
+    assert!(include_str!("../../../locales/en-US.json").contains("\"UpdateApplying\""));
+
+    let snapshot = super::app().state_snapshot(true);
+    let root_fields = "application_version busy compact_enabled compact_expanded \
+        configuration_generation demo detail detail_visible device_name devices diagnostics \
+        fresh ignored_devices interval_secs kind language locale notice_error \
+        notification_deferred notification_preferences number percent read_budget recent_logs \
+        reduce_motion selected show_battery_percentage sort_by sort_order startup state theme \
+        threshold update_preferences updates version";
+    let keys = |value: &Value| -> BTreeSet<String> {
+        value
+            .as_object()
+            .expect("JSON object")
+            .keys()
+            .cloned()
+            .collect()
+    };
+    assert_eq!(
+        keys(&snapshot),
+        root_fields.split_whitespace().map(str::to_owned).collect()
+    );
+
+    let device_fields = "battery display_kind error_code id kind kind_settings name reader \
+        reminder source state";
+    for device in snapshot["devices"].as_array().expect("device array") {
+        assert_eq!(
+            keys(device),
+            device_fields
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        );
+    }
 }

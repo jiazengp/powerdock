@@ -187,7 +187,10 @@ fn local_a7_reply_errors_preserve_soft_busy_and_invalid_reply_codes() {
     let error = Template::MchoseA7.parse(&frame).unwrap_err();
     assert_eq!(error.code(), Failure::Busy);
     assert!(error.code().soft());
-    assert_eq!(error.message(), crate::adapters::mchose::a7::BUSY);
+    assert_eq!(
+        error.to_string(),
+        rust_i18n::t!("Status028", locale = "zh-CN")
+    );
 
     frame[6] = 1;
     let error = Template::MchoseA7.parse(&frame).unwrap_err();

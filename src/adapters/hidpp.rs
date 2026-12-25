@@ -8,13 +8,20 @@ mod transport;
 pub use session::Session;
 
 use crate::{
-    adapters::device,
+    adapters::{SourcePolicy, device},
     battery::{self, Kind, Reading},
     identity::Evidence,
+    settings::{Profile, Reader},
 };
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
-pub const RECEIVER_PAUSED: &str = "unsupported: HID++ receiver slots require verified pairing-replacement identity; automatic monitoring is paused";
+pub const RECEIVER_PAUSED: &str = "unsupported: wireless receiver slots require verified pairing-replacement identity; automatic monitoring is paused";
+
+pub(crate) const SOURCE_POLICY: SourcePolicy = SourcePolicy::assessed(
+    Reader::LogitechHidpp,
+    &[Profile::LogitechHidppExperimental],
+    "logitech_hidpp_experimental",
+);
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Device {

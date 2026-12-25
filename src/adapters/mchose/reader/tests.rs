@@ -12,8 +12,8 @@ fn yjx_cancel_and_deadline_precede_native_submission() {
         Instant::now() + Duration::from_secs(1),
     )
     .unwrap_err();
-    assert_eq!(error, "设备会话已变更");
-    assert_eq!(native_read_error(error).code(), Failure::Cancelled);
+    assert_eq!(error.code(), Failure::Cancelled);
+    assert_eq!(error.to_string(), "设备会话已变更");
     let error = query_yjx_packet(
         &no_device,
         yjx::Command::Battery,
@@ -22,7 +22,8 @@ fn yjx_cancel_and_deadline_precede_native_submission() {
         Instant::now() - Duration::from_millis(1),
     )
     .unwrap_err();
-    assert_eq!(error, "电量查询超时");
+    assert_eq!(error.code(), Failure::Timeout);
+    assert_eq!(error.to_string(), "电量查询超时");
 }
 #[test]
 fn a7_accepts_its_known_transports_but_rejects_unrelated_collections() {

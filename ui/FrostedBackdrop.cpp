@@ -13,6 +13,7 @@
 
 using namespace winrt;
 using namespace Microsoft::UI::Composition;
+using namespace Microsoft::UI::Composition::SystemBackdrops;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
 using namespace Microsoft::UI::Xaml::Hosting;
@@ -53,16 +54,35 @@ void RestoreFrostedContent(FrostedContentState &state)
 
 struct WindowAcrylicBackdrop : Media::SystemBackdropT<WindowAcrylicBackdrop>
 {
-    Microsoft::UI::Composition::SystemBackdrops::DesktopAcrylicController controller{nullptr};
+    explicit WindowAcrylicBackdrop(bool keepAcrylic)
+    {
+        if (keepAcrylic)
+        {
+            transientConfiguration = SystemBackdropConfiguration{};
+            transientConfiguration.IsInputActive(true);
+        }
+    }
+
+    DesktopAcrylicController controller{nullptr};
+    SystemBackdropConfiguration transientConfiguration{nullptr};
+
+    SystemBackdropConfiguration Configuration(ICompositionSupportsSystemBackdrop const &target,
+                                              XamlRoot const &root)
+    {
+        auto defaults = GetDefaultSystemBackdropConfiguration(target, root);
+        if (!transientConfiguration)
+            return defaults;
+        transientConfiguration.Theme(defaults.Theme());
+        transientConfiguration.IsHighContrast(defaults.IsHighContrast());
+        return transientConfiguration;
+    }
 
     void OnTargetConnected(ICompositionSupportsSystemBackdrop const &target, XamlRoot const &root)
     {
-        using namespace Microsoft::UI::Composition::SystemBackdrops;
         Media::SystemBackdropT<WindowAcrylicBackdrop>::OnTargetConnected(target, root);
         controller = DesktopAcrylicController{};
         controller.Kind(DesktopAcrylicKind::Thin);
-        controller.SetSystemBackdropConfiguration(
-            GetDefaultSystemBackdropConfiguration(target, root));
+        controller.SetSystemBackdropConfiguration(Configuration(target, root));
         check_bool(controller.AddSystemBackdropTarget(target));
     }
     void OnTargetDisconnected(ICompositionSupportsSystemBackdrop const &target)
@@ -80,8 +100,11 @@ struct WindowAcrylicBackdrop : Media::SystemBackdropT<WindowAcrylicBackdrop>
         Media::SystemBackdropT<WindowAcrylicBackdrop>::OnDefaultSystemBackdropConfigurationChanged(
             target, root);
         if (controller)
-            controller.SetSystemBackdropConfiguration(
-                GetDefaultSystemBackdropConfiguration(target, root));
+        {
+            const auto configuration = Configuration(target, root);
+            if (!transientConfiguration)
+                controller.SetSystemBackdropConfiguration(configuration);
+        }
     }
 };
 
@@ -198,9 +221,9 @@ bool FrostedEffectsEnabled()
 }
 } // namespace
 
-Media::SystemBackdrop CreateWindowAcrylicBackdrop()
+Media::SystemBackdrop CreateWindowAcrylicBackdrop(bool keepAcrylic)
 {
-    return make<WindowAcrylicBackdrop>().as<Media::SystemBackdrop>();
+    return make<WindowAcrylicBackdrop>(keepAcrylic).as<Media::SystemBackdrop>();
 }
 
 void InitializeFrostedBackdrop(Border const &host, FrameworkElement const &sourceHost,
